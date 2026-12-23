@@ -1728,7 +1728,7 @@ export default {
   'settings.machines.enrollment.add': '一键安装 Runner',
   'settings.machines.enrollment.platform': '选择操作系统',
   'settings.machines.enrollment.download': '下载安装脚本',
-  'settings.machines.enrollment.windows': '用当前用户在项目目录打开 Windows PowerShell，确认 Codex CLI 0.154 及以上版本已登录后运行命令。Runner 会在登录后自动启动。在「新建会话」选择这台设备即可导入 Codex 历史。恢复前请先关闭正在写入同一会话的其他进程。',
+  'settings.machines.enrollment.windows': '用当前用户在项目目录打开 Windows PowerShell，确认已安装 Codex CLI 0.154 或更高版本后运行命令。接入设备无需先登录 Codex。使用模型时可用本机配置、Codex 登录或中台同步的模型源。Runner 会随 Windows 登录自动启动。在「新建会话」选择这台设备即可导入 Codex 历史。恢复前请先关闭正在写入同一会话的其他进程。',
   'settings.machines.enrollment.copy': '复制安装命令',
   'settings.machines.enrollment.command': 'HAPI 安装命令',
   'settings.machines.enrollment.instructions': '在 Linux 设备上进入要添加的目录，再运行此命令。它会安装 HAPI，按需补齐 Node.js 和 Codex，并启动 Runner。中台所有者的设备还会收到已同步的 Codex 模型源和 API 密钥。',

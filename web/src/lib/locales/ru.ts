@@ -1433,7 +1433,7 @@ export default {
   'settings.machines.enrollment.add': 'Установить Runner',
   'settings.machines.enrollment.platform': 'Операционная система',
   'settings.machines.enrollment.download': 'Скачать скрипт установки',
-  'settings.machines.enrollment.windows': 'Откройте Windows PowerShell в папке проекта под своей учётной записью. Войдите в Codex CLI 0.154 или новее и выполните команду. Runner будет запускаться при входе. Для импорта истории Codex выберите это устройство при создании сессии. Перед продолжением закройте другие процессы, работающие с этой сессией.',
+  'settings.machines.enrollment.windows': 'Откройте Windows PowerShell в папке проекта под своей учётной записью. Установите Codex CLI 0.154 или новее и выполните команду. Для подключения устройства вход в Codex не нужен. Для доступа к моделям используйте локальную конфигурацию, вход в Codex или синхронизацию с Hub. Runner будет запускаться при входе. Для импорта истории Codex выберите это устройство при создании сессии. Перед продолжением закройте другие процессы, работающие с этой сессией.',
   'settings.machines.enrollment.copy': 'Скопировать команду установки',
   'settings.machines.enrollment.command': 'Команда установки HAPI',
   'settings.machines.enrollment.instructions': 'Только для Linux. Перейдите в нужный каталог и выполните команду. Существующие рабочие каталоги сохраняются, а Runner обновляется до сборки с этого Hub. Если доступен systemd, настраивается автозапуск. Требуется Node.js 18 или новее.',

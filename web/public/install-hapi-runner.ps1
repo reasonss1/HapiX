@@ -174,15 +174,44 @@ function Test-Codex {
     $ErrorActionPreference = 'Continue'
     $command = Get-Command codex.exe,codex.cmd -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
-    if (!$command) { throw 'Install the native Codex CLI, run codex login and reopen PowerShell.' }
+    if (!$command) { throw 'Install the native Codex CLI and reopen PowerShell.' }
     $version = & $command.Source --version 2>$null
     if ($LASTEXITCODE -ne 0 -or "$version" -notmatch 'codex-cli (\d+\.\d+\.\d+)' -or
         [version]$Matches[1] -lt [version]'0.154.0') { throw 'Update Codex CLI to 0.154.0 or newer.' }
-    # login status can print authentication details, including part of an API key.
-    & $command.Source login status *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'Run codex login as this Windows user, then retry.' }
-    Write-Host "Codex $($Matches[1]) signed in. Home: $env:CODEX_HOME"
+    Write-Host "Codex $($Matches[1]) detected. Home: $env:CODEX_HOME"
+    # Local sign-in is independent of Hub pairing and managed model sources.
+    # Suppress all CLI output, which may include part of an API key.
+    $signedIn = $false
+    try {
+        & $command.Source login status *> $null
+        $signedIn = $LASTEXITCODE -eq 0
+    } catch { $signedIn = $false }
+    if ($signedIn) { Write-Host 'Codex CLI login confirmed.' }
+    else {
+        Write-Warning 'Local Codex login unconfirmed. Runner enrollment does not require it. To use Codex, configure a provider, sync a Hub model source or run codex login.'
+    }
     return [IO.Path]::GetDirectoryName($command.Source)
+}
+
+function Show-CodexSourceStatus([string]$Jwt) {
+    # An unavailable owner-only status endpoint must not roll back a working Runner.
+    try {
+        $machineId = (Get-RunnerState).startedWithMachineId
+        if (!$machineId) { return }
+        $state = Invoke-Hub '/api/codex-sources' $null $Jwt
+        if (!$state.active) {
+            Write-Host 'No active Hub Codex source. Codex sessions will use the local configuration.'
+            return
+        }
+        $device = $state.devices | Where-Object { $_.id -ceq $machineId } | Select-Object -First 1
+        if ($device.online -and $device.supportsSync -and $device.status -eq 'synced') {
+            Write-Host 'Hub Codex source synced to this device.'
+        } elseif ($device.status -eq 'failed') {
+            Write-Warning 'Codex source sync failed. Retry from Codex model sources in the Hub.'
+        } else {
+            Write-Host 'Hub Codex source sync pending. Run Diagnose again to check.'
+        }
+    } catch { Write-Host 'Hub Codex source status unavailable for this account.' }
 }
 
 function Set-RunnerEnvironment($Config) {
@@ -279,6 +308,7 @@ function Start-ManagedRunner($Config, [string]$Jwt) {
         Start-Sleep -Seconds 1
         if (Test-ConnectionToRunner $Jwt $Config) {
             Write-Host "HAPI $($Config.version) online at $origin."
+            if ($Config.custom) { Show-CodexSourceStatus $Jwt }
             return
         }
     }
@@ -406,7 +436,7 @@ function Resume-Codex($Config) {
     $exe = Get-RunnerPath $Config
     $env:CLI_API_TOKEN = Get-PlainToken $Config.credential
     & $exe codex resume $ThreadId
-    if ($LASTEXITCODE -ne 0) { throw 'Codex resume failed. Check thread ownership and login.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Codex resume failed. Check thread ownership and Codex provider credentials.' }
 }
 
 function Invoke-Manager {
@@ -441,6 +471,7 @@ function Invoke-Manager {
             Set-RunnerEnvironment $config
             $null = Test-Codex
             if (!$online) { throw 'Runner offline. Check the workspace paths and run Start.' }
+            if ($config.custom) { Show-CodexSourceStatus $jwt }
         }
         'Resume' { Resume-Codex $config }
         'Uninstall' {

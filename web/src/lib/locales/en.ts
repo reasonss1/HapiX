@@ -1730,7 +1730,7 @@ export default {
   'settings.machines.enrollment.add': 'Install Runner',
   'settings.machines.enrollment.platform': 'Operating system',
   'settings.machines.enrollment.download': 'Download installer',
-  'settings.machines.enrollment.windows': 'Open the project folder in Windows PowerShell as your usual user. Run the command with Codex CLI 0.154+ installed and signed in. The Runner starts at sign-in. In New session, select this device and import Codex history. Close other writers before resuming a thread.',
+  'settings.machines.enrollment.windows': 'Open the project folder in Windows PowerShell as your usual user. Install Codex CLI 0.154+ and run the command. Pairing works before signing in. For model access, use a local provider, Codex login or a synced Hub source. The Runner starts at sign-in. In New session, select this device and import Codex history. Close other writers before resuming a thread.',
   'settings.machines.enrollment.copy': 'Copy install command',
   'settings.machines.enrollment.command': 'HAPI install command',
   'settings.machines.enrollment.instructions': 'In Terminal on the Linux device, open the directory you want to add and run this command. It installs HAPI, adds Node.js and Codex if needed, and starts the Runner. A Hub owner’s device also receives the active Codex source and its API key when one has been synced.',

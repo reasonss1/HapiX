@@ -91,6 +91,48 @@ try {
     $null = [IO.Directory]::CreateDirectory($env:CODEX_HOME)
     $native = Join-Path $env:CODEX_HOME 'config.toml'
     Save-Atomic $native 'preserve'
+    # Run the actual CLI checks with an isolated launcher and no real credentials.
+    & {
+        $stub = Join-Path $root 'codex-test.ps1'
+        [IO.File]::WriteAllText($stub, @'
+if ($args[0] -eq '--version') { Write-Output "codex-cli $testVersion"; exit 0 }
+if ($args[0] -ne 'login' -or $args[1] -ne 'status') { throw 'Unexpected CLI call' }
+Write-Output 'private-login-data'
+Write-Error 'private-login-error'
+exit $testLoginExit
+'@)
+        function Get-Command { [pscustomobject]@{ Source = $stub } }
+        $testVersion = '0.154.0'
+        foreach ($testLoginExit in 1, 0) {
+            $result = Test-Codex *>&1
+            $output = $result | Out-String
+            Assert-True ($output -notmatch 'private-login') 'Login output leaked'
+            Assert-True ($result[-1] -eq $root) 'Lost Codex location'
+            if ($testLoginExit) {
+                Assert-True ($output -match 'login unconfirmed' -and $output -notmatch 'login confirmed') 'Invalid login warning'
+            } else { Assert-True ($output -match 'login confirmed') 'Missing login detection' }
+        }
+        $testVersion = '0.153.0'
+        Assert-Rejected { Test-Codex } 'Update Codex'
+        function Get-Command { }
+        Assert-Rejected { Test-Codex } 'Install the native'
+        function Get-RunnerState { @{ startedWithMachineId = 'mine' } }
+        function Invoke-Hub { $sourceState }
+        $sourceState = @{ active = $null }
+        Assert-True ((Show-CodexSourceStatus 'jwt' *>&1 | Out-String) -match 'No active') 'Missing source status'
+        $sourceState = @{ active = @{version = 1}; devices = @(
+            @{ id = 'other'; status = 'synced'; online = $true; supportsSync = $true }
+            @{ id = 'mine'; status = 'pending'; online = $true; supportsSync = $true }
+        ) }
+        Assert-True ((Show-CodexSourceStatus 'jwt' *>&1 | Out-String) -match 'pending') 'Reported another device'
+        $sourceState.devices[1].status = 'synced'
+        Assert-True ((Show-CodexSourceStatus 'jwt' *>&1 | Out-String) -match 'synced') 'Missing sync receipt'
+        $sourceState.devices[1].status = 'failed'
+        Assert-True ((Show-CodexSourceStatus 'jwt' *>&1 | Out-String) -match 'sync failed') 'Missing sync failure'
+        function Invoke-Hub { throw 'private-api-error' }
+        $output = Show-CodexSourceStatus 'jwt' *>&1 | Out-String
+        Assert-True ($output -match 'unavailable' -and $output -notmatch 'private-api-error') 'Status failure leaked'
+    }
     function Test-Codex { 'C:\Program Files\Codex' }
     function Invoke-Hub { @{ appVersion = '0.37.4'; capabilities = @{ customWindowsX64Runner = $true } } }
     function Get-InstallToken { 'example:team' }

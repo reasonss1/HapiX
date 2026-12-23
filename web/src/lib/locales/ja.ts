@@ -1499,7 +1499,7 @@ export default {
   'settings.machines.enrollment.add': 'Runner をインストール',
   'settings.machines.enrollment.platform': 'オペレーティングシステム',
   'settings.machines.enrollment.download': 'インストーラーをダウンロード',
-  'settings.machines.enrollment.windows': '通常のユーザーでプロジェクトのフォルダーを Windows PowerShell で開き、ログイン済みの Codex CLI 0.154 以上で実行します。Runner はログオン時に起動します。新規セッションでこのデバイスを選び、Codex の履歴をインポートします。再開前に同じスレッドを使用中の他のプロセスを閉じてください。',
+  'settings.machines.enrollment.windows': '通常のユーザーでプロジェクトのフォルダーを Windows PowerShell で開き、Codex CLI 0.154 以上で実行します。登録時に Codex へのログインは不要です。モデルの利用にはローカル設定、Codex ログイン、または Hub から同期したモデル提供元を使用します。Runner はログオン時に起動します。新規セッションでこのデバイスを選び、Codex の履歴をインポートします。再開前に同じスレッドを使用中の他のプロセスを閉じてください。',
   'settings.machines.enrollment.copy': 'インストールコマンドをコピー',
   'settings.machines.enrollment.command': 'HAPI のインストールコマンド',
   'settings.machines.enrollment.instructions': 'Linux 専用です。追加したいディレクトリに移動し、このコマンドを実行します。既存の作業ディレクトリを保持し、この Hub の最新 Runner を使用します。利用可能な場合は systemd で自動起動を設定します。Node.js 18 以降が必要です。',
