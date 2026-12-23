@@ -34,7 +34,7 @@ import { createTodoRoutes } from './routes/todo'
 import { TodoMcp } from './todoMcp'
 import { createMachinesRoutes } from './routes/machines'
 import { createRunnerEnrollmentRoutes } from './routes/runnerEnrollment'
-import { createRunnerBuildRoutes, resolveRunnerBuildPath } from './routes/runnerBuilds'
+import { createRunnerBuildRoutes, resolveRunnerBuildPath, resolveWindowsRunnerBuildPath } from './routes/runnerBuilds'
 import { createStorageRoutes } from './routes/storage'
 import { createUsageRoutes } from './routes/usage'
 import { createActivityRoutes } from './routes/activity'
@@ -284,6 +284,7 @@ export function getStaticCacheHeaders(requestPath: string, options?: { spaFallba
         requestPath === '/404.html' ||
         requestPath === '/manifest.webmanifest' ||
         requestPath === '/install-hapi-runner.cjs' ||
+        requestPath === '/install-hapi-runner.ps1' ||
         requestPath === '/install-hapi-runner.sh'
     ) {
         return {
@@ -341,6 +342,7 @@ export function createWebApp(options: {
 
     const configuration = getConfiguration()
     const runnerBuildPath = resolveRunnerBuildPath()
+    const windowsRunnerBuildPath = runnerBuildPath ? resolveWindowsRunnerBuildPath(runnerBuildPath) : null
     const corsOrigins = options.corsOrigins ?? configuration.corsOrigins
     const corsOriginOption = corsOrigins.includes('*') ? '*' : corsOrigins
     const corsMiddleware = cors({
@@ -390,6 +392,7 @@ export function createWebApp(options: {
         ...(options.hubId ? { hubId: options.hubId } : {}),
         capabilities: {
             customLinuxX64Runner: runnerBuildPath !== null,
+            customWindowsX64Runner: windowsRunnerBuildPath !== null,
             codexEnrollment: true,
             workGraph: true,
             titleSuggestion: readTitleProviderConfig() !== null
@@ -418,7 +421,7 @@ export function createWebApp(options: {
     app.route('/api', createPasskeyLoginRoutes(passkeyDeps))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret))
-    app.route('/api', createRunnerBuildRoutes(runnerBuildPath))
+    app.route('/api', createRunnerBuildRoutes(runnerBuildPath, windowsRunnerBuildPath))
     app.route('/api', createFeaturesRoutes())
     app.route('/api', createPasskeyManagementRoutes(passkeyDeps))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))

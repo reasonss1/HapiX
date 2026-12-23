@@ -1,6 +1,6 @@
 # Linux internal releases
 
-Linux x64 devices can download a compiled binary from an **internal prerelease** in [reasonss1/hapi](https://github.com/reasonss1/hapi/releases). They do not need Git, Bun, npm, or a source checkout. The binary includes the CLI, Runner, Hub, and web assets. Other platforms are deferred.
+Linux x64 devices can download a compiled binary from an **internal prerelease** in [reasonss1/hapi](https://github.com/reasonss1/hapi/releases). They do not need Git, Bun, npm, or a source checkout. The binary includes the CLI, Runner, Hub, and web assets. The Hub can also distribute a separately packaged Windows x64 build.
 
 Choose the same release tag on every device. Download `hapi-linux-x64.tar.gz`, or use the release's `download-internal.sh` helper. Check `release-manifest.json` for the full source commit and `checksums.txt` for SHA-256 hashes; the CLI version alone may match an upstream version.
 
@@ -31,3 +31,9 @@ bun scripts/check-internal-release-version.mjs internal-v0.36.6 0.36.5
 Commit the code and version changes together. Push the tested commit and an immutable `internal-v<version>` tag to the personal fork. CI requires the tag, CLI version and shared version to agree, and the version to be newer than earlier internal tags. It builds and smoke-tests the Linux x64 executable, packages it with the commit and hashes, and publishes a prerelease in the same fork. For manual Hub or Runner deployments, run the same version check before building and package the exact Git commit that passed it.
 
 Activate the build on the Hub and each target Runner using the release manifest for that commit. Compare the reported version and executable hash after each activation. If an already published release needs a fix, increment the version again and create a new tag.
+
+## Serve a matching Windows Runner
+
+From the same tagged checkout and generated web assets as the Linux Hub, prepare the Windows tunwg, ripgrep and difftastic files and run `bun run --cwd cli build:exe:allinone --target bun-windows-x64`. ZIP the resulting `cli/dist-exe/bun-windows-x64/hapi.exe` as the single entry `hapi.exe` at the archive root. Store the archive as `hapi-<version>-win32-x64.zip` beside the compiled Linux x64 Hub before activation. Keep both files immutable for the lifetime of the process and record their SHA-256 hashes in the release manifest.
+
+After startup, verify `/health` reports `customWindowsX64Runner` and `customLinuxX64Runner`. Use an authenticated request to check the version and digest from `/api/runner-builds/windows-x64` against the release manifest. Download from `/api/runner-builds/windows-x64/<sha256>` and verify the archive. The Linux endpoint continues serving the Hub executable.

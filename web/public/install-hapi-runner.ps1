@@ -1,0 +1,494 @@
+#requires -Version 5.1
+<#
+  Run from the workspace to enroll. Re-running Install adds that directory.
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
+  Other actions: Start, Stop, Upgrade, Uninstall, Resume -ThreadId <native UUID>.
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Install','Start','Stop','Upgrade','Diagnose','Resume','Uninstall','Supervise')]
+    [string]$Action = 'Install',
+    [string]$HubUrl,
+    [string]$ThreadId
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Get-HubOrigin([string]$Value) {
+    if ($Value -notmatch '^https://([a-z0-9.-]+|\[[0-9a-f:]+\])(:[0-9]{1,5})?/?$' -and
+        $Value -notmatch '^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?/?$') {
+        throw 'Use an HTTPS Hub origin, or HTTP on loopback only.'
+    }
+    return ([uri]$Value).GetLeftPart([UriPartial]::Authority)
+}
+
+function Invoke-Hub([string]$Route, $Body, [string]$Jwt) {
+    $request = @{
+        Uri = "$origin$Route"; MaximumRedirection = 0; TimeoutSec = 10
+        UseBasicParsing = $true; Verbose = $false; Debug = $false
+    }
+    if ($Body) {
+        $request.Method = 'Post'
+        $request.ContentType = 'application/json'
+        $request.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Compress))
+    }
+    if ($Jwt) { $request.Headers = @{ Authorization = "Bearer $Jwt" } }
+    try { Invoke-RestMethod @request }
+    catch {
+        # Never surface a response body, request headers or the original exception.
+        $status = $_.Exception.Response.StatusCode
+        throw "Hub request failed ($Route $status). Check TLS, connectivity and credentials."
+    }
+}
+
+function Get-Login([string]$Token) {
+    if ([string]::IsNullOrWhiteSpace($Token)) { throw 'Missing Hub access token.' }
+    $jwt = (Invoke-Hub '/api/auth' @{ accessToken = $Token }).token
+    if (!$jwt) { throw 'Hub authentication failed.' }
+    return $jwt
+}
+
+function Get-PlainToken([string]$Protected) {
+    $secure = ConvertTo-SecureString -String $Protected
+    return [pscredential]::new('runner', $secure).GetNetworkCredential().Password
+}
+
+function Get-InstallToken {
+    if ($pairingCode) {
+        if ($pairingCode -cnotmatch '^[A-Za-z0-9_-]{32}$') { throw 'Copy a fresh Windows enrollment command.' }
+        try { return (Invoke-Hub '/api/runner-enrollment/redeem' @{ code = $pairingCode }).accessToken }
+        catch { throw 'Pairing failed. Copy a fresh Windows command from Devices.' }
+    }
+    $secure = Read-Host 'Hub access token (hidden)' -AsSecureString
+    return [pscredential]::new('runner', $secure).GetNetworkCredential().Password
+}
+
+function Get-ReleaseAsset($Release, [string]$Architecture, [int]$Build) {
+    $names = switch ($Architecture) {
+        'AMD64' { 'hapi-win32-x64.zip' }
+        'ARM64' {
+            'hapi-win32-arm64.zip'
+            if ($Build -ge 22000) { 'hapi-win32-x64.zip' }
+        }
+        default { throw "Unsupported Windows architecture: $Architecture." }
+    }
+    foreach ($name in $names) {
+        $asset = $Release.assets | Where-Object { $_.name -ceq $name } | Select-Object -First 1
+        if (!$asset) { continue }
+        if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing official SHA-256 digest.' }
+        if ($Architecture -eq 'ARM64' -and $name -like '*x64*') {
+            Write-Host 'No ARM64 asset in this release. Testing Windows 11 x64 emulation.'
+        }
+        return $asset
+    }
+    throw "No compatible official HAPI release for $Architecture on Windows build $Build."
+}
+
+function Get-RunnerRelease([version]$HubVersion) {
+    # Internal Hub patch releases can be ahead of the corresponding upstream tag.
+    $api = 'https://api.github.com/repos/tiann/hapi/releases'
+    $releases = Invoke-RestMethod -UseBasicParsing -Uri ($api + "?per_page=100") -TimeoutSec 30 -MaximumRedirection 0
+    $release = $releases | Where-Object {
+        !$_.prerelease -and !$_.draft -and $_.tag_name -cmatch '^v\d+\.\d+\.\d+$' -and
+        [version]$_.tag_name.Substring(1) -le $HubVersion -and
+        $_.tag_name.StartsWith("v$($HubVersion.Major).$($HubVersion.Minor).") -and
+        [version]$_.tag_name.Substring(1) -ge [version]'0.37.3'
+    } | Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+    if (!$release) { throw "No compatible stable HAPI release for Hub $HubVersion." }
+    return $release
+}
+
+function Get-CustomArchive([version]$HubVersion, [string]$Jwt, [string]$Destination) {
+    $path = '/api/runner-builds/windows-x64'
+    $manifest = Invoke-Hub $path $null $Jwt
+    if ($manifest.version -cne $HubVersion.ToString() -or $manifest.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        "$($manifest.bytes)" -notmatch '^[1-9][0-9]{0,9}$' -or [long]$manifest.bytes -gt 1GB) {
+        throw 'Invalid Windows Runner manifest from Hub.'
+    }
+    $request = @{
+        Uri = "$origin$path/$($manifest.sha256)"; Headers = @{ Authorization = "Bearer $Jwt" }
+        OutFile = $Destination; UseBasicParsing = $true; MaximumRedirection = 0
+        TimeoutSec = 1800; Verbose = $false; Debug = $false
+    }
+    try { Invoke-WebRequest @request }
+    catch { throw 'Windows Runner download failed. Check Hub connectivity and credentials.' }
+    if ((Get-Item -LiteralPath $Destination).Length -ne [long]$manifest.bytes -or
+        (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $manifest.sha256) {
+        throw 'Hub Runner archive failed size or SHA-256 verification.'
+    }
+}
+
+function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
+    $architecture = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+    $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+    $stage = Join-Path $root ([guid]::NewGuid().ToString())
+    $null = [IO.Directory]::CreateDirectory($stage)
+    try {
+        $zip = Join-Path $stage 'hapi.zip'
+        if ($Custom) {
+            if ($architecture -ne 'AMD64' -and !($architecture -eq 'ARM64' -and [int]$build -ge 22000)) {
+                throw "The Hub provides an x64 Runner. Unsupported Windows architecture: $architecture."
+            }
+            $tag = "v$HubVersion"
+            Write-Host "Downloading the Hub's Windows x64 Runner $tag..."
+            Get-CustomArchive $HubVersion $Jwt $zip
+        } else {
+            $release = Get-RunnerRelease $HubVersion
+            $asset = Get-ReleaseAsset $release $architecture $build
+            $tag = $release.tag_name
+            $url = "https://github.com/tiann/hapi/releases/download/$tag/$($asset.name)"
+            Write-Host "Downloading official HAPI $tag ($($asset.name))..."
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 1800
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
+                throw 'HAPI archive failed SHA-256 verification.'
+            }
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        $candidate = Join-Path $stage 'hapi.exe'
+        try {
+            $entry = $archive.GetEntry('hapi.exe')
+            if (!$entry) { throw 'Missing hapi.exe in Runner archive.' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $candidate)
+        } finally { $archive.Dispose() }
+        $version = $tag.Substring(1)
+        $reported = & $candidate --version 2>&1
+        if ($LASTEXITCODE -ne 0 -or "$reported" -notmatch ('\b' + [regex]::Escape($version) + '$')) {
+            throw 'The verified HAPI executable could not run or reported a different version.'
+        }
+        $dir = Join-Path $root $tag
+        $null = [IO.Directory]::CreateDirectory($dir)
+        $target = Join-Path $dir 'hapi.exe'
+        if ([IO.File]::Exists($target)) {
+            if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $candidate).Hash) {
+                throw 'Existing HAPI executable differs from the verified build.'
+            }
+        } else { [IO.File]::Move($candidate, $target) }
+        return $version
+    } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
+
+function Test-Codex {
+    # Windows PowerShell maps redirected native stderr to error records.
+    $ErrorActionPreference = 'Continue'
+    $command = Get-Command codex.exe,codex.cmd -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (!$command) { throw 'Install the native Codex CLI, run codex login and reopen PowerShell.' }
+    $version = & $command.Source --version 2>$null
+    if ($LASTEXITCODE -ne 0 -or "$version" -notmatch 'codex-cli (\d+\.\d+\.\d+)' -or
+        [version]$Matches[1] -lt [version]'0.154.0') { throw 'Update Codex CLI to 0.154.0 or newer.' }
+    # login status can print authentication details, including part of an API key.
+    & $command.Source login status *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Run codex login as this Windows user, then retry.' }
+    Write-Host "Codex $($Matches[1]) signed in. Home: $env:CODEX_HOME"
+    return [IO.Path]::GetDirectoryName($command.Source)
+}
+
+function Set-RunnerEnvironment($Config) {
+    $env:HAPI_HOME = Join-Path $root 'data'
+    $env:HAPI_API_URL = Get-HubOrigin $Config.hub
+    $env:HAPI_DISABLE_VERSION_HANDOFF = '1'
+    $env:HAPI_RUNNER_SUPERVISED = '1'
+    $env:HAPI_EXTRA_HEADERS_JSON = $null
+    $env:CODEX_HOME = $Config.codexHome
+    $env:PATH = $Config.codexBin + [IO.Path]::PathSeparator + $env:PATH
+}
+
+function Get-RunnerPath($Config) {
+    if ($Config.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Runner version.' }
+    return Join-Path $root "v$($Config.version)\hapi.exe"
+}
+
+function Get-RunnerState {
+    $file = Join-Path $root 'data\runner.state.json'
+    if ([IO.File]::Exists($file)) { return [IO.File]::ReadAllText($file) | ConvertFrom-Json }
+}
+
+function Test-ConnectionToRunner([string]$Jwt, $Config) {
+    $state = Get-RunnerState
+    if (!$state.startedWithMachineId -or !$state.pid) { return $false }
+    $online = (Invoke-Hub '/api/machines' $null $Jwt).machines
+    foreach ($machine in $online) {
+        if ($machine.id -eq $state.startedWithMachineId -and $machine.active -and
+            $machine.runnerState.status -eq 'running' -and $machine.runnerState.pid -eq $state.pid -and
+            $machine.metadata.happyCliVersion -eq $Config.version) {
+            foreach ($workspace in $Config.roots) {
+                if ($machine.metadata.workspaceRoots -notcontains $workspace) { return $false }
+            }
+            return $true
+        }
+    }
+    return $false
+}
+
+function Open-Exclusive([string]$Path) {
+    try { return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { return $null }
+}
+
+function Start-Supervisor($Config) {
+    if ([IO.File]::Exists($stopFile)) { return }
+    $lease = Open-Exclusive $supervisorLock
+    if (!$lease) { return }
+    try {
+        Set-RunnerEnvironment $Config
+        $env:CLI_API_TOKEN = Get-PlainToken $Config.credential
+        $exe = Get-RunnerPath $Config
+        $flags = foreach ($path in $Config.roots) { '--workspace-root'; $path }
+        $delay = 2
+        while (![IO.File]::Exists($stopFile)) {
+            $started = [datetime]::UtcNow
+            try {
+                # The CLI owns its Runner lock and handles network reconnection.
+                & $exe runner start-sync @flags *> $null
+                $outcome = "exit $LASTEXITCODE"
+            } catch { $outcome = 'launch failed' }
+            if ([IO.File]::Exists($stopFile)) { break }
+            [IO.File]::WriteAllText((Join-Path $root 'last-exit.txt'), "$([datetime]::UtcNow.ToString('o')) $outcome")
+            if (([datetime]::UtcNow - $started).TotalSeconds -gt 60) { $delay = 2 }
+            for ($tick = 0; $tick -lt $delay -and ![IO.File]::Exists($stopFile); $tick++) {
+                Start-Sleep -Seconds 1
+            }
+            $delay = [Math]::Min(60, $delay * 2)
+        }
+    } finally { $lease.Dispose() }
+}
+
+function Stop-ManagedRunner($Config) {
+    [IO.File]::WriteAllText($stopFile, '')
+    $env:HAPI_HOME = Join-Path $root 'data'
+    $exe = Get-RunnerPath $Config
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        if ((Get-RunnerState) -and [IO.File]::Exists($exe)) { & $exe runner stop *> $null }
+        $lease = Open-Exclusive $supervisorLock
+        if ($lease) {
+            $lease.Dispose()
+            $state = Get-RunnerState
+            if (!$state.pid -or !(Get-Process -Id $state.pid -ErrorAction SilentlyContinue)) { return }
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw 'Runner did not stop. Inspect the running sessions and retry.'
+}
+
+function Start-ManagedRunner($Config, [string]$Jwt) {
+    [IO.File]::Delete($stopFile)
+    Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WindowStyle Hidden -WorkingDirectory $root
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        Start-Sleep -Seconds 1
+        if (Test-ConnectionToRunner $Jwt $Config) {
+            Write-Host "HAPI $($Config.version) online at $origin."
+            return
+        }
+    }
+    throw 'Runner registration was not confirmed. Run Diagnose to check the connection.'
+}
+
+function Set-LoginShortcut([bool]$Enabled) {
+    $folder = [Environment]::GetFolderPath('Startup')
+    if (!$folder) { throw 'The user Startup folder is unavailable.' }
+    $link = Join-Path $folder 'HAPI Runner (managed).lnk'
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    if ([IO.File]::Exists($link) -and
+        ($shortcut.TargetPath -ne $powerShell -or $shortcut.Arguments -ne $launchArguments)) {
+        throw 'An unrelated Startup shortcut already uses the HAPI Runner name.'
+    }
+    if (!$Enabled) { [IO.File]::Delete($link); return }
+    $shortcut.TargetPath = $powerShell
+    $shortcut.Arguments = $launchArguments
+    $shortcut.WorkingDirectory = $root
+    $shortcut.WindowStyle = 7
+    $shortcut.Save()
+}
+
+function Save-Atomic([string]$Path, [string]$Text) {
+    $tmp = "$Path.$([guid]::NewGuid()).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, $Text)
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) }
+        else { [IO.File]::Move($tmp, $Path) }
+    } finally { [IO.File]::Delete($tmp) }
+}
+
+function Get-HubVersion($Health = (Invoke-Hub '/health')) {
+    $version = $Health.appVersion
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Hub returned an invalid application version.' }
+    return [version]$version
+}
+
+function Install-Runner($Previous) {
+    if (!$Previous -and [IO.File]::Exists($manager)) {
+        throw 'An existing runner.ps1 has no enrollment record. Check the installation directory before retrying.'
+    }
+    $health = Invoke-Hub '/health'
+    $version = Get-HubVersion $health
+    $custom = $health.capabilities.customWindowsX64Runner -eq $true
+    if ($Previous.custom -and !$custom) { throw 'The Hub no longer offers a custom Windows build. Keeping the installed Runner.' }
+    if ($Previous) { $env:CODEX_HOME = $Previous.codexHome }
+    elseif (!$env:CODEX_HOME) { $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex' }
+    $env:CODEX_HOME = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME)
+    $bin = Test-Codex
+    $roots = @()
+    if ($Previous) { $roots = @($Previous.roots) }
+    if ($Action -eq 'Install') {
+        if ($PWD.Provider.Name -ne 'FileSystem') { throw 'Open PowerShell in a project folder.' }
+        if ($roots -notcontains $PWD.ProviderPath) { $roots += $PWD.ProviderPath }
+    }
+    if ($Action -eq 'Upgrade') { $token = Get-PlainToken $Previous.credential }
+    else { $token = Get-InstallToken }
+    $jwt = Get-Login $token
+    if ($Previous) {
+        $oldToken = Get-PlainToken $Previous.credential
+        if (($oldToken -split ':', 2)[1] -cne ($token -split ':', 2)[1]) {
+            throw 'This Runner belongs to another namespace. Uninstall it before changing accounts.'
+        }
+    }
+    $credential = ConvertFrom-SecureString (ConvertTo-SecureString $token -AsPlainText -Force)
+    $selected = Install-Binary $version $jwt $custom
+    if ($Previous -and [version]$selected -lt [version]$Previous.version) {
+        throw 'Refusing to downgrade the installed Runner.'
+    }
+    $next = [pscustomobject]@{
+        hub = $origin; version = $selected; credential = $credential; custom = $custom
+        codexHome = $env:CODEX_HOME; codexBin = $bin; roots = $roots
+    }
+    $wasStopped = [IO.File]::Exists($stopFile)
+    $shortcutInstalled = $false
+    if ($Previous) {
+        $previousScript = [IO.File]::ReadAllText($manager)
+        Stop-ManagedRunner $Previous
+    }
+    try {
+        Save-Atomic $manager ([IO.File]::ReadAllText($PSCommandPath))
+        Save-Atomic $configPath ($next | ConvertTo-Json)
+        Set-LoginShortcut $true
+        $shortcutInstalled = $true
+        if ($Action -eq 'Upgrade' -and $wasStopped) {
+            Write-Host "Installed HAPI $selected. Runner is stopped."
+        } else { Start-ManagedRunner $next $jwt }
+    } catch {
+        $failure = $_
+        Stop-ManagedRunner $next
+        if ($Previous) {
+            Save-Atomic $manager $previousScript
+            Save-Atomic $configPath ($Previous | ConvertTo-Json)
+            if (!$wasStopped) {
+                [IO.File]::Delete($stopFile)
+                Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WindowStyle Hidden -WorkingDirectory $root
+            }
+        } else {
+            if ($shortcutInstalled) { Set-LoginShortcut $false }
+            [IO.File]::Delete($configPath)
+            [IO.File]::Delete($manager)
+        }
+        throw $failure
+    }
+    Write-Host "Manage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$manager`" -Action Diagnose"
+    Write-Host 'Actions: Start, Stop, Upgrade, Diagnose, Uninstall, Resume -ThreadId <native UUID>.'
+    Write-Host 'New session > this device > Codex > Import history. Close other writers before resuming.'
+}
+
+function Resume-Codex($Config) {
+    if ($ThreadId -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') {
+        throw 'Supply a native Codex UUID with -ThreadId.'
+    }
+    Set-RunnerEnvironment $Config
+    $null = Test-Codex
+    # Probe native writer locks without deleting them. HAPI takes the store-wide
+    # ownership lock during cold resume, including across different HAPI homes.
+    $writer = Join-Path $env:CODEX_HOME "thread-writer-locks\$ThreadId.lock"
+    if ([IO.File]::Exists($writer)) {
+        try { $probe = [IO.File]::Open($writer, 'Open', 'Read', 'None') }
+        catch { throw 'This native thread is busy. Close its other writer before resuming.' }
+        $probe.Dispose()
+    }
+    $exe = Get-RunnerPath $Config
+    $env:CLI_API_TOKEN = Get-PlainToken $Config.credential
+    & $exe codex resume $ThreadId
+    if ($LASTEXITCODE -ne 0) { throw 'Codex resume failed. Check thread ownership and login.' }
+}
+
+function Invoke-Manager {
+    $config = $null
+    if ([IO.File]::Exists($configPath)) {
+        $config = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+        $origin = Get-HubOrigin $config.hub
+        if ($HubUrl -and (Get-HubOrigin $HubUrl) -ne $origin) {
+            throw 'This Runner is paired with another Hub. Uninstall it first.'
+        }
+    } elseif ($Action -eq 'Install') { $origin = Get-HubOrigin $HubUrl }
+    else { throw 'Install the Windows Runner first.' }
+
+    switch ($Action) {
+        'Install' { Install-Runner $config }
+        'Upgrade' { Install-Runner $config }
+        'Supervise' { Start-Supervisor $config }
+        'Stop' { Stop-ManagedRunner $config; Write-Host 'Runner stopped. Use Start to enable it again.' }
+        'Start' {
+            $jwt = Get-Login (Get-PlainToken $config.credential)
+            Start-ManagedRunner $config $jwt
+        }
+        'Diagnose' {
+            Write-Host "Runner $($config.version), Hub $origin, workspace roots: $($config.roots -join ', ')"
+            $lastExit = Join-Path $root 'last-exit.txt'
+            if ([IO.File]::Exists($lastExit)) { Write-Host "Last unexpected exit: $([IO.File]::ReadAllText($lastExit))" }
+            Write-Host "Hub reachable, version $(Get-HubVersion)"
+            $jwt = Get-Login (Get-PlainToken $config.credential)
+            Write-Host 'Authentication OK.'
+            $online = Test-ConnectionToRunner $jwt $config
+            Write-Host "Runner registered and online: $online"
+            Set-RunnerEnvironment $config
+            $null = Test-Codex
+            if (!$online) { throw 'Runner offline. Check the workspace paths and run Start.' }
+        }
+        'Resume' { Resume-Codex $config }
+        'Uninstall' {
+            Stop-ManagedRunner $config
+            Set-LoginShortcut $false
+            # Keep management available if a live session still has hapi.exe open.
+            foreach ($dir in Get-ChildItem -LiteralPath $root -Directory) {
+                if ($dir.Name -match '^v\d+\.\d+\.\d+$' -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    [IO.File]::Delete((Join-Path $dir.FullName 'hapi.exe'))
+                    if (!$dir.GetFileSystemInfos().Length) { $dir.Delete() }
+                }
+            }
+            [IO.File]::Delete($configPath)
+            [IO.File]::Delete($manager)
+            Write-Host "Runner uninstalled. Local HAPI data retained in $root\data."
+        }
+    }
+}
+
+# Dot-sourcing exposes the functions to the offline test harness.
+if ($MyInvocation.InvocationName -eq '.') { return }
+if ($env:OS -ne 'Windows_NT') { throw 'Run this script in native Windows PowerShell.' }
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($identity.IsSystem -or ![Environment]::UserInteractive) { throw 'Run as the signed-in Windows user.' }
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$pairingCode = $env:HAPI_ENROLLMENT_CODE
+$env:HAPI_ENROLLMENT_CODE = $null
+$root = Join-Path $env:LOCALAPPDATA 'HAPI-Runner'
+$configPath = Join-Path $root 'runner.json'
+$manager = Join-Path $root 'runner.ps1'
+$stopFile = Join-Path $root 'stopped'
+$supervisorLock = Join-Path $root 'supervisor.lock'
+$powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$launchArguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $manager + '" -Action Supervise'
+$null = [IO.Directory]::CreateDirectory($root)
+$management = $null
+if ($Action -notin 'Supervise','Resume','Diagnose') {
+    $management = Open-Exclusive (Join-Path $root 'management.lock')
+    if (!$management) { throw 'Another HAPI management operation is running.' }
+}
+$savedEnvironment = @{}
+foreach ($name in 'CLI_API_TOKEN','HAPI_HOME','HAPI_API_URL','HAPI_DISABLE_VERSION_HANDOFF','HAPI_RUNNER_SUPERVISED','HAPI_EXTRA_HEADERS_JSON','CODEX_HOME','PATH') {
+    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+try { Invoke-Manager }
+finally {
+    if ($management) { $management.Dispose() }
+    foreach ($name in $savedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+    }
+}

@@ -15,6 +15,7 @@ const MIME_TYPES: Record<string, string> = {
     '.map': 'application/json; charset=utf-8',
     '.mjs': 'text/javascript; charset=utf-8',
     '.otf': 'font/otf',
+    '.ps1': 'text/plain; charset=utf-8',
     '.sh': 'text/plain; charset=utf-8',
     '.png': 'image/png',
     '.svg': 'image/svg+xml',

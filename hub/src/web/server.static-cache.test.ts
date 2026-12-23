@@ -38,7 +38,7 @@ describe('getStaticCacheHeaders', () => {
     })
 
     it('forces revalidation for the HTML shell, including the SPA fallback', () => {
-        for (const path of ['/', '/index.html', '/404.html', '/manifest.webmanifest']) {
+        for (const path of ['/', '/index.html', '/404.html', '/manifest.webmanifest', '/install-hapi-runner.ps1']) {
             expect(getStaticCacheHeaders(path)).toEqual({ 'Cache-Control': 'no-cache' })
         }
         expect(getStaticCacheHeaders('/some/route', { spaFallback: true }))

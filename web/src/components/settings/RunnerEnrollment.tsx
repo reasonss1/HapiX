@@ -22,7 +22,25 @@ function installCommand(hubUrl: string, code?: string): string {
     return `bash -c ${shellQuote(steps)} hapi-install ${shellQuote(hubUrl)}${code ? ` ${shellQuote(code)}` : ''}`
 }
 
-type Command = { text: string; expiresAt?: number }
+function windowsInstallCommand(hubUrl: string, code?: string): string {
+    const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
+    const steps = [
+        "$ErrorActionPreference = 'Stop'",
+        "$ProgressPreference = 'SilentlyContinue'",
+        `$hub = ${quote(hubUrl)}`,
+        "$file = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid()).ToString() + '.ps1')",
+        '$savedCode = $env:HAPI_ENROLLMENT_CODE',
+        'try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file',
+        `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
+        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub',
+        "if ($LASTEXITCODE) { throw 'HAPI setup failed' }",
+        '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
+    ]
+    return `& { ${steps.join('; ')} }`
+}
+
+type Platform = 'linux' | 'windows'
+type Command = { text: string; expiresAt?: number; scriptUrl: string }
 type Feedback = 'copied' | 'copyFailed' | 'generateFailed' | 'insecureHub' | 'expired'
 
 export function RunnerEnrollment(props: {
@@ -33,6 +51,7 @@ export function RunnerEnrollment(props: {
     const panelId = useId()
     const commandField = useRef<HTMLTextAreaElement>(null)
     const [expanded, setExpanded] = useState(false)
+    const [platform, setPlatform] = useState<Platform>('linux')
     const [busy, setBusy] = useState(false)
     const [command, setCommand] = useState<Command | null>(null)
     const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -53,7 +72,9 @@ export function RunnerEnrollment(props: {
         }
     }, [feedback])
 
-    async function prepare(copy: boolean) {
+    async function prepare(copy: boolean, target: Platform = platform) {
+        setPlatform(target)
+        const build = target === 'windows' ? windowsInstallCommand : installCommand
         setExpanded(true)
         setFeedback(null)
         setBusy(true)
@@ -65,13 +86,14 @@ export function RunnerEnrollment(props: {
                 setFeedback('insecureHub')
                 return
             }
-            const reusable = copy && feedback !== 'copied' && command
+            const scriptUrl = hub.origin + (target === 'windows' ? '/install-hapi-runner.ps1' : '/install-hapi-runner.sh')
+            const reusable = copy && feedback !== 'copied' && command?.scriptUrl === scriptUrl
                 && (command.expiresAt === undefined || command.expiresAt > Date.now()) ? command : null
             if (!reusable) setCommand(null)
 
             const next = reusable ?? (props.createRunnerEnrollment
-                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: installCommand(hub.origin, code), expiresAt }))
-                : { text: installCommand(hub.origin) })
+                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(hub.origin, code), scriptUrl, expiresAt }))
+                : { text: build(hub.origin), scriptUrl })
             const copying = copy ? safeCopyToClipboard(next instanceof Promise ? next.then(({ text }) => text) : next.text)
                 .then(() => 'copied' as const, () => 'copyFailed' as const) : null
 
@@ -99,31 +121,57 @@ export function RunnerEnrollment(props: {
 
     return (
         <div className="px-3 py-3">
-            <div className="flex items-center gap-2">
-                <Button type="button" onClick={toggle} disabled={busy} aria-expanded={expanded} aria-controls={panelId} className="gap-2">
-                    <PlusIcon className="h-4 w-4" />
-                    {t('settings.machines.enrollment.add')}
-                </Button>
-                <Button type="button" variant="outline" onClick={() => void prepare(true)} disabled={busy} aria-label={copyLabel} title={copyLabel} className="w-9 px-0">
-                    {feedback === 'copied' ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
-                </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div role="group" aria-label={t('settings.machines.enrollment.platform')} className="inline-flex gap-1 rounded-lg bg-[var(--app-subtle-bg)] p-1">
+                    {(['linux', 'windows'] as const).map((target) => (
+                        <button
+                            key={target}
+                            type="button"
+                            aria-pressed={platform === target}
+                            disabled={busy}
+                            onClick={() => {
+                                if (target === platform) return
+                                if (expanded) void prepare(false, target)
+                                else setPlatform(target)
+                            }}
+                            className="rounded-md px-3 py-1.5 text-sm font-medium text-[var(--app-hint)] aria-pressed:bg-[var(--app-bg)] aria-pressed:text-[var(--app-fg)] aria-pressed:shadow-sm"
+                        >
+                            {target === 'windows' ? 'Windows' : 'Linux'}
+                        </button>
+                    ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" onClick={toggle} disabled={busy} aria-expanded={expanded} aria-controls={panelId} className="gap-2">
+                        <PlusIcon className="h-4 w-4" />
+                        {t('settings.machines.enrollment.add')}
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => void prepare(true)} disabled={busy} aria-label={copyLabel} title={copyLabel} className="gap-2 px-3">
+                        {feedback === 'copied' ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
+                        {copyLabel}
+                    </Button>
+                </div>
             </div>
             <div id={panelId} hidden={!expanded} className="mt-3 space-y-2">
-                <p className="text-sm text-[var(--app-hint)]">{t('settings.machines.enrollment.instructions')}</p>
+                <p className="text-sm text-[var(--app-hint)]">{t(platform === 'windows' ? 'settings.machines.enrollment.windows' : 'settings.machines.enrollment.instructions')}</p>
                 <p className="text-xs text-[var(--app-hint)]">
                     {t(props.createRunnerEnrollment ? 'settings.machines.enrollment.oneTime' : 'settings.machines.enrollment.manual')}
                 </p>
                 {command ? (
-                    <textarea
-                        ref={commandField}
-                        aria-label={t('settings.machines.enrollment.command')}
-                        rows={3}
-                        readOnly
-                        spellCheck={false}
-                        value={command.text}
-                        onFocus={(event) => event.currentTarget.select()}
-                        className="block w-full resize-none rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2 font-mono text-xs text-[var(--app-fg)]"
-                    />
+                    <>
+                        <textarea
+                            ref={commandField}
+                            aria-label={t('settings.machines.enrollment.command')}
+                            rows={3}
+                            readOnly
+                            spellCheck={false}
+                            value={command.text}
+                            onFocus={(event) => event.currentTarget.select()}
+                            className="block w-full resize-none rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2 font-mono text-xs text-[var(--app-fg)]"
+                        />
+                        <a href={command.scriptUrl} download target="_blank" rel="noopener noreferrer" className="inline-block text-xs text-[var(--app-link)] hover:underline">
+                            {t('settings.machines.enrollment.download')} {platform === 'windows' ? '(.ps1)' : '(.sh)'}
+                        </a>
+                    </>
                 ) : null}
                 {busy ? <p role="status" className="text-xs text-[var(--app-hint)]">{t('settings.machines.enrollment.preparing')}</p> : null}
                 {feedback ? (

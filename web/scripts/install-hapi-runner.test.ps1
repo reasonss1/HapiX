@@ -1,0 +1,147 @@
+# Run with powershell.exe or pwsh -NoProfile -File web/scripts/install-hapi-runner.test.ps1
+. (Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1')
+
+function Assert-True($Condition, $Message) {
+    if (!$Condition) { throw $Message }
+}
+function Assert-Rejected([scriptblock]$Work, [string]$Pattern) {
+    try { & $Work }
+    catch {
+        if ($_.Exception.Message -notmatch $Pattern) { throw }
+        return
+    }
+    throw "Expected failure matching $Pattern"
+}
+
+$root = Join-Path ([IO.Path]::GetTempPath()) "HAPI test $([guid]::NewGuid())"
+$null = [IO.Directory]::CreateDirectory($root)
+$priorPath = $env:PATH
+$priorHome = $env:CODEX_HOME
+$runnerEnv = @{}
+foreach ($name in 'HAPI_HOME','HAPI_API_URL','HAPI_DISABLE_VERSION_HANDOFF','HAPI_RUNNER_SUPERVISED','HAPI_EXTRA_HEADERS_JSON') {
+    $runnerEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+try {
+    foreach ($url in 'http://example.org','https://hub/x','https://user@host','https://hub?x=1','file:///x') {
+        Assert-Rejected { Get-HubOrigin $url } 'HTTPS'
+    }
+    Assert-True ((Get-HubOrigin 'https://hub.example/') -eq 'https://hub.example') 'HTTPS normalization'
+    Assert-True ((Get-HubOrigin 'http://[::1]:3006') -eq 'http://[::1]:3006') 'IPv6 loopback'
+    $x64 = @{ name = 'hapi-win32-x64.zip'; digest = 'sha256:' + ('1' * 64) }
+    $arm = @{ name = 'hapi-win32-arm64.zip'; digest = 'sha256:' + ('2' * 64) }
+    $release = @{ assets = @($x64, $arm) }
+    Assert-True ((Get-ReleaseAsset $release ARM64 22631).name -eq $arm.name) 'Prefer native ARM64'
+    Assert-True ((Get-ReleaseAsset $release AMD64 19045).name -eq $x64.name) 'Expected x64'
+    $release.assets = @($x64)
+    Assert-True ((Get-ReleaseAsset $release ARM64 22631).name -eq $x64.name) 'Windows 11 ARM emulation'
+    Assert-Rejected { Get-ReleaseAsset $release ARM64 19045 } 'No compatible'
+    Assert-Rejected { Get-ReleaseAsset $release x86 22000 } 'Unsupported'
+    $x64.digest = ''
+    Assert-Rejected { Get-ReleaseAsset $release AMD64 22000 } 'digest'
+
+    function Invoke-RestMethod {
+        @(
+            @{tag_name = 'v0.38.0'}
+            @{tag_name = 'v0.37.6'; prerelease = $true}
+            @{tag_name = 'v0.37.3'}
+            @{tag_name = 'v0.37.8'}
+        )
+    }
+    Assert-True ((Get-RunnerRelease '0.37.6').tag_name -eq 'v0.37.3') 'Internal patch compatibility'
+    Assert-Rejected { Get-RunnerRelease '0.36.9' } 'No compatible'
+    function Invoke-RestMethod { throw 'secret-from-response' }
+    $origin = 'https://hub.example'
+    try { Invoke-Hub '/api/auth' @{ accessToken = 'secret-from-request' }; throw 'Expected auth failure' }
+    catch {
+        Assert-True ($_.Exception.Message -match 'Hub request failed' -and $_.Exception.Message -notmatch 'secret') 'Redact authentication errors'
+    }
+
+    $destination = Join-Path $root 'custom.zip'
+    $manifest = @{ version = '0.37.4'; bytes = 3; sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
+    function Invoke-RestMethod { $manifest }
+    function Invoke-WebRequest {
+        param($Uri, $Headers, $OutFile, $MaximumRedirection)
+        Assert-True ($Uri -eq "$origin/api/runner-builds/windows-x64/$($manifest.sha256)") 'Unexpected archive URL'
+        Assert-True ($Headers.Authorization -eq 'Bearer sample' -and $MaximumRedirection -eq 0) 'Invalid download headers'
+        [IO.File]::WriteAllText($OutFile, 'abc')
+    }
+    Get-CustomArchive '0.37.4' 'sample' $destination
+    Assert-Rejected { Get-CustomArchive '0.37.3' 'sample' $destination } 'manifest'
+    $manifest.bytes = 4
+    Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'size'
+    $manifest.bytes = 3
+    $manifest.sha256 = '0' * 64
+    Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'SHA-256'
+    function Invoke-WebRequest { throw 'sample-secret' }
+    Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'Windows Runner download failed'
+    $manifest.sha256 = '../untrusted'
+    Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'manifest'
+
+    $supervisorLock = Join-Path $root 'supervisor.lock'
+    $lease = Open-Exclusive $supervisorLock
+    try {
+        Assert-True ($null -ne $lease) 'Acquire startup lock'
+        Assert-True ($null -eq (Open-Exclusive $supervisorLock)) 'Concurrent supervisor accepted'
+    } finally { $lease.Dispose() }
+
+    $manager = Join-Path $root 'runner.ps1'
+    $configPath = Join-Path $root 'runner.json'
+    $stopFile = Join-Path $root 'stopped'
+    $env:CODEX_HOME = Join-Path $root '.codex'
+    $null = [IO.Directory]::CreateDirectory($env:CODEX_HOME)
+    $native = Join-Path $env:CODEX_HOME 'config.toml'
+    Save-Atomic $native 'preserve'
+    function Test-Codex { 'C:\Program Files\Codex' }
+    function Invoke-Hub { @{ appVersion = '0.37.4'; capabilities = @{ customWindowsX64Runner = $true } } }
+    function Get-InstallToken { 'example:team' }
+    function Get-Login { 'jwt' }
+    function Install-Binary($version, $jwt, $custom) {
+        Assert-True ($version -eq [version]'0.37.4' -and $jwt -eq 'jwt' -and $custom) 'Missing authenticated Hub selection'
+        '0.37.3'
+    }
+    function Stop-ManagedRunner { [IO.File]::WriteAllText($stopFile, '') }
+    function Start-ManagedRunner { [IO.File]::Delete($stopFile) }
+    function Set-LoginShortcut { }
+    $Action = 'Install'
+    Install-Runner $null
+    $saved = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    Assert-True ($saved.roots.Count -eq 1 -and $saved.roots[0] -eq $PWD.ProviderPath) 'Missing project folder'
+    Assert-True ((Get-PlainToken $saved.credential) -eq 'example:team') 'Credential round trip'
+    Assert-True (![IO.File]::ReadAllText($configPath).Contains('example:team')) 'Token in plaintext'
+    Install-Runner $saved
+    Assert-True (([IO.File]::ReadAllText($configPath) | ConvertFrom-Json).roots.Count -eq 1) 'Duplicate workspace'
+    function Get-InstallToken { 'example:other' }
+    Assert-Rejected { Install-Runner $saved } 'namespace'
+    $Action = 'Upgrade'
+    function Install-Binary { '0.37.4' }
+    function Start-ManagedRunner { throw 'registration failed' }
+    function Start-Process { $script:restartRequested = $true }
+    Save-Atomic $manager 'previous manager'
+    Assert-Rejected { Install-Runner $saved } 'registration failed'
+    Assert-True $restartRequested 'Previous Runner not restarted'
+    Assert-True (([IO.File]::ReadAllText($configPath) | ConvertFrom-Json).version -eq '0.37.3') 'Config rollback'
+    Assert-True ([IO.File]::ReadAllText($manager) -eq 'previous manager') 'Manager rollback'
+    Assert-True ([IO.File]::ReadAllText($native) -eq 'preserve') 'Codex config changed'
+    [IO.File]::WriteAllText($stopFile, '')
+    Install-Runner $saved
+    Assert-True ([IO.File]::Exists($stopFile)) 'Upgrade restarted a stopped Runner'
+
+    function Invoke-Hub { @{ appVersion = '0.37.5' } }
+    Assert-Rejected { Install-Runner $saved } 'no longer offers'
+
+    $ThreadId = 'not-a-uuid'
+    Assert-Rejected { Resume-Codex $saved } 'UUID'
+    $ThreadId = [guid]::NewGuid().ToString()
+    $locks = [IO.Directory]::CreateDirectory((Join-Path $env:CODEX_HOME 'thread-writer-locks'))
+    $writer = Open-Exclusive (Join-Path $locks.FullName "$ThreadId.lock")
+    try { Assert-Rejected { Resume-Codex $saved } 'busy' }
+    finally { $writer.Dispose() }
+    Write-Host 'Windows installer checks passed.'
+} finally {
+    $env:PATH = $priorPath
+    $env:CODEX_HOME = $priorHome
+    foreach ($name in $runnerEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $runnerEnv[$name])
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
