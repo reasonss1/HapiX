@@ -31,13 +31,27 @@ function windowsInstallCommand(hubUrl: string, code?: string): string {
         "$file = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid()).ToString() + '.ps1')",
         '$savedCode = $env:HAPI_ENROLLMENT_CODE',
         'try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file',
+        `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw 'Installer checksum mismatch. Refresh Devices and copy a new command.' }`,
         `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
-        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub',
+        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -File $file -HubUrl $hub',
         "if ($LASTEXITCODE) { throw 'HAPI setup failed' }",
         '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
     ]
     return `& { ${steps.join('; ')} }`
 }
+
+function allowedHubOrigin(baseUrl: string): string | null {
+    try {
+        const hub = new URL(baseUrl || window.location.origin)
+        if (hub.username || hub.password) return null
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(hub.hostname)
+        return hub.protocol === 'https:' || (hub.protocol === 'http:' && local) ? hub.origin : null
+    } catch {
+        return null
+    }
+}
+
+const officialWindowsZip = 'https://github.com/tiann/hapi/releases/download/v0.37.3/hapi-win32-x64.zip'
 
 type Platform = 'linux' | 'windows'
 type Command = { text: string; expiresAt?: number; scriptUrl: string }
@@ -49,6 +63,7 @@ export function RunnerEnrollment(props: {
 }) {
     const { t } = useTranslation()
     const panelId = useId()
+    const origin = allowedHubOrigin(props.baseUrl)
     const commandField = useRef<HTMLTextAreaElement>(null)
     const [expanded, setExpanded] = useState(false)
     const [platform, setPlatform] = useState<Platform>('linux')
@@ -80,20 +95,18 @@ export function RunnerEnrollment(props: {
         setBusy(true)
 
         try {
-            const hub = new URL(props.baseUrl || window.location.origin)
-            const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(hub.hostname)
-            if (hub.protocol !== 'https:' && !(hub.protocol === 'http:' && loopback)) {
+            if (!origin) {
                 setFeedback('insecureHub')
                 return
             }
-            const scriptUrl = hub.origin + (target === 'windows' ? '/install-hapi-runner.ps1' : '/install-hapi-runner.sh')
+            const scriptUrl = origin + (target === 'windows' ? '/install-hapi-runner.ps1' : '/install-hapi-runner.sh')
             const reusable = copy && feedback !== 'copied' && command?.scriptUrl === scriptUrl
                 && (command.expiresAt === undefined || command.expiresAt > Date.now()) ? command : null
             if (!reusable) setCommand(null)
 
             const next = reusable ?? (props.createRunnerEnrollment
-                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(hub.origin, code), scriptUrl, expiresAt }))
-                : { text: build(hub.origin), scriptUrl })
+                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(origin, code), scriptUrl, expiresAt }))
+                : { text: build(origin), scriptUrl })
             const copying = copy ? safeCopyToClipboard(next instanceof Promise ? next.then(({ text }) => text) : next.text)
                 .then(() => 'copied' as const, () => 'copyFailed' as const) : null
 
@@ -131,8 +144,14 @@ export function RunnerEnrollment(props: {
                             disabled={busy}
                             onClick={() => {
                                 if (target === platform) return
-                                if (expanded) void prepare(false, target)
-                                else setPlatform(target)
+                                if (expanded && target === 'linux') {
+                                    void prepare(false, target)
+                                } else {
+                                    setPlatform(target)
+                                    setExpanded(false)
+                                    setCommand(null)
+                                    setFeedback(null)
+                                }
                             }}
                             className="rounded-md px-3 py-1.5 text-sm font-medium text-[var(--app-hint)] aria-pressed:bg-[var(--app-bg)] aria-pressed:text-[var(--app-fg)] aria-pressed:shadow-sm"
                         >
@@ -151,6 +170,22 @@ export function RunnerEnrollment(props: {
                     </Button>
                 </div>
             </div>
+            {platform === 'windows' ? (
+                <div className="mt-3 space-y-2 rounded-lg border border-[var(--app-border)] p-3 text-sm">
+                    {origin ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <code className="select-all break-all text-xs">{origin}</code>
+                            <a href={origin + '/health'} target="_blank" rel="noopener noreferrer" className="text-[var(--app-link)] hover:underline">
+                                {t('settings.machines.enrollment.health')}
+                            </a>
+                        </div>
+                    ) : null}
+                    <a href={officialWindowsZip} target="_blank" rel="noopener noreferrer" className="inline-block text-[var(--app-link)] hover:underline">
+                        {t('settings.machines.enrollment.officialWindows')}
+                    </a>
+                    <p className="text-xs text-[var(--app-hint)]">{t('settings.machines.enrollment.windowsNotice')}</p>
+                </div>
+            ) : null}
             <div id={panelId} hidden={!expanded} className="mt-3 space-y-2">
                 <p className="text-sm text-[var(--app-hint)]">{t(platform === 'windows' ? 'settings.machines.enrollment.windows' : 'settings.machines.enrollment.instructions')}</p>
                 <p className="text-xs text-[var(--app-hint)]">

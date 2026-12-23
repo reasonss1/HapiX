@@ -50,9 +50,14 @@ Open **Settings → Devices** on the Hub. Select **Linux** or **Windows** and ch
 
 ### Connect Windows to an existing Hub
 
-1. Sign in to Windows as the user who owns the Codex sessions. Open Windows PowerShell 5.1 or PowerShell 7 in the project directory. Check that `codex --version` reports 0.154.0 or newer. The installer checks `codex login status` privately. An unconfirmed local login does not block enrollment, diagnosis or a resume attempt. Codex requests still need working credentials through a local provider, a Codex login or a model source synced by the Hub owner. Use `Diagnose` to check the device and sync status separately.
-2. Select **Windows** and run the copied command within ten minutes. If pairing codes are unavailable, enter the Hub access token at the hidden prompt. The installer downloads the matching Windows build from the authenticated Hub and checks its version, size and SHA-256 before installation. It protects the saved credential with the current user's Windows DPAPI key. On a Hub without a Windows build, new installs use an official GitHub ZIP verified against the release digest. The fallback selects the newest stable patch in the Hub's series up to its version, starting with 0.37.3. A failed custom download stops installation. Upgrades keep the custom build if the Hub stops offering it. Windows 11 on ARM can use x64 emulation when a native asset is unavailable.
-3. Wait for the online confirmation. Run a fresh command from each additional workspace to include it. The Runner starts at sign-in through the user's Startup folder. It runs in the background and retries after an unexpected exit. WSL and the ChatGPT desktop app are optional.
+On a managed computer, obtain approval for the application, remote access and the project scope before installation. Leave endpoint protection and PowerShell policy in place. If a policy blocks a launch, stop and ask your administrator to review the event.
+
+Select **Windows** to see the Hub origin, the public **Check Hub connection** link and the [official upstream Windows x64 ZIP](https://github.com/tiann/hapi/releases/tag/v0.37.3). These links do not issue pairing codes. A successful `/health` response confirms HTTPS access only. The official ZIP contains a CLI and does not come paired with this Hub. It is separate from the installation command below.
+
+1. Use the ordinary Windows account that owns the Codex sessions. Open Windows PowerShell in an approved project folder. Check that `codex --version` reports 0.154.0 or newer. The installer checks `codex login status` privately. An unconfirmed local login does not block enrollment, diagnosis or a resume attempt. Codex requests still need working credentials.
+2. Use **Copy install command** and run the command within ten minutes. Keep the command private. It verifies the downloaded script against a digest included in the web build and respects local script policy. The checksum does not authenticate the publisher independently of the Hub. Confirm the Hub and all workspace paths before pairing. Do not enroll a drive root, a user profile, a system or application data folder, or a path through a junction or symbolic link. Workspace roots limit browsing and session creation. The Windows account determines the permissions of the launched processes.
+3. Pairing uses a one-time code or a private prompt for the Hub token. The installer checks the authenticated Hub build's version, size and SHA-256. The saved Hub credential uses current-user Windows DPAPI. On Hubs without a Windows build, new installs use an official GitHub ZIP verified against the release digest. This fallback selects the newest stable patch in the Hub's series up to its version, starting with 0.37.3. A failed custom download stops installation. Windows 11 on ARM can use x64 emulation when a native asset is unavailable.
+4. Wait for online confirmation and keep the visible supervisor window open. It retries after unexpected Runner exits. A policy denial at launch stops setup. Sign-in startup is off by default. Only after authorization, use the manager's `EnableAutoStart` action to opt in to a visible sign-in window, or `DisableAutoStart` to remove it. Reinstall using the current Devices command to update older management scripts. The first migration removes the legacy managed sign-in shortcut. Run a fresh command from each additional project directory to include it. WSL and the ChatGPT desktop app are optional.
 
 For [history import](./import-local-sessions.md), select the Windows machine and **Codex → Choose history** in **New session**. The Runner reads the original `CODEX_HOME` (by default `%USERPROFILE%\.codex`). Only selected transcripts are imported. Close any other writer before continuing the same thread. HAPI checks [shared thread ownership](./codex-shared-sessions.md) during cold resume.
 
@@ -60,8 +65,8 @@ Run these commands in PowerShell, replacing the example UUID with the native Cod
 
 ```powershell
 $runner = "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Action Diagnose
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Action Resume -ThreadId 01234567-89ab-4cde-8012-3456789abcde
+powershell.exe -NoProfile -File $runner -Action Diagnose
+powershell.exe -NoProfile -File $runner -Action Resume -ThreadId 01234567-89ab-4cde-8012-3456789abcde
 ```
 
 ## Install the CLI

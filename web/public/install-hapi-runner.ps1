@@ -1,12 +1,13 @@
 #requires -Version 5.1
 <#
   Run from the workspace to enroll. Re-running Install adds that directory.
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
+  powershell.exe -NoProfile -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
   Other actions: Start, Stop, Upgrade, Uninstall, Resume -ThreadId <native UUID>.
+  Login startup is off by default. EnableAutoStart and DisableAutoStart manage it.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Install','Start','Stop','Upgrade','Diagnose','Resume','Uninstall','Supervise')]
+    [ValidateSet('Install','Start','Stop','Upgrade','Diagnose','Resume','Uninstall','Supervise','EnableAutoStart','DisableAutoStart')]
     [string]$Action = 'Install',
     [string]$HubUrl,
     [string]$ThreadId
@@ -251,6 +252,43 @@ function Test-ConnectionToRunner([string]$Jwt, $Config) {
     return $false
 }
 
+function Assert-ProjectRoots([string[]]$Paths) {
+    if (!$Paths -or !$Paths.Count) { throw 'At least one project directory is required.' }
+    foreach ($path in $Paths) {
+        if (!$path -or ![IO.Path]::IsPathRooted($path) -or $path.StartsWith('\\')) {
+            throw 'Use an absolute local project directory.'
+        }
+        $dir = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($dir -isnot [IO.DirectoryInfo] -or !$dir.Parent) { throw 'Select a project directory, not a drive root.' }
+        $prefix = $dir.FullName.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        foreach ($sensitive in @($env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData,
+                                $env:APPDATA, $env:LOCALAPPDATA, $env:CODEX_HOME, $root)) {
+            if (!$sensitive) { continue }
+            $protected = [IO.Path]::GetFullPath($sensitive).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+            if ($protected.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                ($sensitive -ne $env:USERPROFILE -and $prefix.StartsWith($protected, [StringComparison]::OrdinalIgnoreCase))) {
+                throw 'Choose a dedicated project folder outside system and application data. Do not share your whole user profile.'
+            }
+        }
+        for ($item = $dir; $item; $item = $item.Parent) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Use the actual project directory. Junctions and symbolic links are not accepted as workspace roots.'
+            }
+        }
+    }
+}
+
+function Confirm-Enrollment([string[]]$Paths) {
+    Write-Host "Hub: $origin"
+    Write-Host 'The Hub can browse these folders and start sessions under your Windows account:'
+    foreach ($path in $Paths) { Write-Host "  $path" }
+    Write-Host 'Selected history is copied to the Hub. The Runner opens a visible window. Sign-in startup is off by default.'
+    Write-Host 'On a managed computer, proceed only with IT approval.'
+    if ((Read-Host 'Type YES to approve these folders and pair this device') -cne 'YES') {
+        throw 'Pairing cancelled. No code redeemed.'
+    }
+}
+
 function Open-Exclusive([string]$Path) {
     try { return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch [IO.IOException] { return $null }
@@ -262,6 +300,8 @@ function Start-Supervisor($Config) {
     if (!$lease) { return }
     try {
         Set-RunnerEnvironment $Config
+        Assert-ProjectRoots $Config.roots
+        Write-Host "HAPI Runner for $origin. Keep this window open. Use the Stop action to stop the Runner."
         $env:CLI_API_TOKEN = Get-PlainToken $Config.credential
         $exe = Get-RunnerPath $Config
         $flags = foreach ($path in $Config.roots) { '--workspace-root'; $path }
@@ -272,7 +312,10 @@ function Start-Supervisor($Config) {
                 # The CLI owns its Runner lock and handles network reconnection.
                 & $exe runner start-sync @flags *> $null
                 $outcome = "exit $LASTEXITCODE"
-            } catch { $outcome = 'launch failed' }
+            } catch {
+                [IO.File]::WriteAllText((Join-Path $root 'last-exit.txt'), "$([datetime]::UtcNow.ToString('o')) launch failed")
+                throw 'Windows could not start HAPI. Check application policy with your administrator.'
+            }
             if ([IO.File]::Exists($stopFile)) { break }
             [IO.File]::WriteAllText((Join-Path $root 'last-exit.txt'), "$([datetime]::UtcNow.ToString('o')) $outcome")
             if (([datetime]::UtcNow - $started).TotalSeconds -gt 60) { $delay = 2 }
@@ -303,7 +346,12 @@ function Stop-ManagedRunner($Config) {
 
 function Start-ManagedRunner($Config, [string]$Jwt) {
     [IO.File]::Delete($stopFile)
-    Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WindowStyle Hidden -WorkingDirectory $root
+    try {
+        $process = Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WorkingDirectory $root -PassThru -ErrorAction Stop
+    } catch {
+        [IO.File]::WriteAllText($stopFile, '')
+        throw 'Windows could not start the visible Runner supervisor. Ask IT to review the launch policy before retrying.'
+    }
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         Start-Sleep -Seconds 1
         if (Test-ConnectionToRunner $Jwt $Config) {
@@ -311,24 +359,33 @@ function Start-ManagedRunner($Config, [string]$Jwt) {
             if ($Config.custom) { Show-CodexSourceStatus $Jwt }
             return
         }
+        if ($process.HasExited) {
+            [IO.File]::WriteAllText($stopFile, '')
+            throw 'The Runner supervisor exited before registration. Check the project folders and ask IT to review the launch policy.'
+        }
     }
     throw 'Runner registration was not confirmed. Run Diagnose to check the connection.'
 }
 
 function Set-LoginShortcut([bool]$Enabled) {
     $folder = [Environment]::GetFolderPath('Startup')
+    if (!$folder -and !$Enabled) { return }
     if (!$folder) { throw 'The user Startup folder is unavailable.' }
     $link = Join-Path $folder 'HAPI Runner (managed).lnk'
+    if (!$Enabled -and ![IO.File]::Exists($link)) { return }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    # Accept a prior managed shortcut only when its target, manager and action match.
+    $managedSuffix = ' -File "' + $manager + '" -Action Supervise'
     if ([IO.File]::Exists($link) -and
-        ($shortcut.TargetPath -ne $powerShell -or $shortcut.Arguments -ne $launchArguments)) {
+        ($shortcut.TargetPath -ne $powerShell -or $shortcut.WorkingDirectory -ne $root -or
+         !$shortcut.Arguments.EndsWith($managedSuffix, [StringComparison]::OrdinalIgnoreCase))) {
         throw 'An unrelated Startup shortcut already uses the HAPI Runner name.'
     }
     if (!$Enabled) { [IO.File]::Delete($link); return }
     $shortcut.TargetPath = $powerShell
     $shortcut.Arguments = $launchArguments
     $shortcut.WorkingDirectory = $root
-    $shortcut.WindowStyle = 7
+    $shortcut.WindowStyle = 1
     $shortcut.Save()
 }
 
@@ -358,13 +415,15 @@ function Install-Runner($Previous) {
     if ($Previous) { $env:CODEX_HOME = $Previous.codexHome }
     elseif (!$env:CODEX_HOME) { $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex' }
     $env:CODEX_HOME = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME)
-    $bin = Test-Codex
     $roots = @()
     if ($Previous) { $roots = @($Previous.roots) }
     if ($Action -eq 'Install') {
         if ($PWD.Provider.Name -ne 'FileSystem') { throw 'Open PowerShell in a project folder.' }
         if ($roots -notcontains $PWD.ProviderPath) { $roots += $PWD.ProviderPath }
     }
+    Assert-ProjectRoots $roots
+    if ($Action -eq 'Install') { Confirm-Enrollment $roots }
+    $bin = Test-Codex
     if ($Action -eq 'Upgrade') { $token = Get-PlainToken $Previous.credential }
     else { $token = Get-InstallToken }
     $jwt = Get-Login $token
@@ -381,10 +440,10 @@ function Install-Runner($Previous) {
     }
     $next = [pscustomobject]@{
         hub = $origin; version = $selected; credential = $credential; custom = $custom
-        codexHome = $env:CODEX_HOME; codexBin = $bin; roots = $roots
+        codexHome = $env:CODEX_HOME; codexBin = $bin; roots = $roots; visibleSupervisor = $true
     }
     $wasStopped = [IO.File]::Exists($stopFile)
-    $shortcutInstalled = $false
+    $startupAttempted = $false
     if ($Previous) {
         $previousScript = [IO.File]::ReadAllText($manager)
         Stop-ManagedRunner $Previous
@@ -392,30 +451,33 @@ function Install-Runner($Previous) {
     try {
         Save-Atomic $manager ([IO.File]::ReadAllText($PSCommandPath))
         Save-Atomic $configPath ($next | ConvertTo-Json)
-        Set-LoginShortcut $true
-        $shortcutInstalled = $true
+        # Retire legacy startup entries. New enrollments do not create a shortcut.
+        if ($Previous -and !$Previous.visibleSupervisor) { Set-LoginShortcut $false }
         if ($Action -eq 'Upgrade' -and $wasStopped) {
             Write-Host "Installed HAPI $selected. Runner is stopped."
-        } else { Start-ManagedRunner $next $jwt }
+        } else {
+            $startupAttempted = $true
+            Start-ManagedRunner $next $jwt
+        }
     } catch {
         $failure = $_
+        $launchFailed = $startupAttempted -and [IO.File]::Exists($stopFile)
         Stop-ManagedRunner $next
         if ($Previous) {
             Save-Atomic $manager $previousScript
             Save-Atomic $configPath ($Previous | ConvertTo-Json)
-            if (!$wasStopped) {
+            if (!$wasStopped -and !$launchFailed) {
                 [IO.File]::Delete($stopFile)
-                Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WindowStyle Hidden -WorkingDirectory $root
+                Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WorkingDirectory $root
             }
         } else {
-            if ($shortcutInstalled) { Set-LoginShortcut $false }
             [IO.File]::Delete($configPath)
             [IO.File]::Delete($manager)
         }
         throw $failure
     }
-    Write-Host "Manage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$manager`" -Action Diagnose"
-    Write-Host 'Actions: Start, Stop, Upgrade, Diagnose, Uninstall, Resume -ThreadId <native UUID>.'
+    Write-Host "Manage: powershell.exe -NoProfile -File `"$manager`" -Action Diagnose"
+    Write-Host 'Actions: Start, Stop, Upgrade, Diagnose, EnableAutoStart, DisableAutoStart, Uninstall, Resume -ThreadId <native UUID>.'
     Write-Host 'New session > this device > Codex > Import history. Close other writers before resuming.'
 }
 
@@ -424,6 +486,7 @@ function Resume-Codex($Config) {
         throw 'Supply a native Codex UUID with -ThreadId.'
     }
     Set-RunnerEnvironment $Config
+    Assert-ProjectRoots $Config.roots
     $null = Test-Codex
     # Probe native writer locks without deleting them. HAPI takes the store-wide
     # ownership lock during cold resume, including across different HAPI homes.
@@ -455,7 +518,17 @@ function Invoke-Manager {
         'Upgrade' { Install-Runner $config }
         'Supervise' { Start-Supervisor $config }
         'Stop' { Stop-ManagedRunner $config; Write-Host 'Runner stopped. Use Start to enable it again.' }
+        'EnableAutoStart' {
+            Assert-ProjectRoots $config.roots
+            if ((Read-Host 'With IT approval, type YES to open the visible Runner at Windows sign-in') -cne 'YES') {
+                throw 'No startup changes made.'
+            }
+            Set-LoginShortcut $true
+            Write-Host 'Runner sign-in startup enabled.'
+        }
+        'DisableAutoStart' { Set-LoginShortcut $false; Write-Host 'Runner sign-in startup disabled.' }
         'Start' {
+            Assert-ProjectRoots $config.roots
             $jwt = Get-Login (Get-PlainToken $config.credential)
             Start-ManagedRunner $config $jwt
         }
@@ -505,7 +578,7 @@ $manager = Join-Path $root 'runner.ps1'
 $stopFile = Join-Path $root 'stopped'
 $supervisorLock = Join-Path $root 'supervisor.lock'
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$launchArguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $manager + '" -Action Supervise'
+$launchArguments = '-NoProfile -NonInteractive -File "' + $manager + '" -Action Supervise'
 $null = [IO.Directory]::CreateDirectory($root)
 $management = $null
 if ($Action -notin 'Supervise','Resume','Diagnose') {

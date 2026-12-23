@@ -114,6 +114,28 @@ describe('SettingsMachinesPage', () => {
         expect(createRunnerEnrollmentMock).toHaveBeenCalledOnce()
     })
 
+    it('offers official Windows binaries and a credential-free health link before pairing', () => {
+        baseUrlMock.mockReturnValue('https://hub.example.test/app?token=redact#secret')
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+        expect(screen.getByRole('link', { name: 'Check Hub connection' }).getAttribute('href')).toBe('https://hub.example.test/health')
+        const zip = screen.getByRole('link', { name: /Official Windows x64/ })
+        expect(zip.getAttribute('href')).toBe('https://github.com/tiann/hapi/releases/download/v0.37.3/hapi-win32-x64.zip')
+        expect(zip.getAttribute('rel')).toContain('noreferrer')
+        expect(screen.queryByRole('textbox')).toBeNull()
+        expect(createRunnerEnrollmentMock).not.toHaveBeenCalled()
+        expect(copyToClipboardMock).not.toHaveBeenCalled()
+    })
+
+    it('does not issue a Windows pairing code just by switching from Linux instructions', async () => {
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Install Runner' }))
+        await screen.findByRole('textbox', { name: 'HAPI install command' })
+        fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+        expect(screen.queryByRole('textbox')).toBeNull()
+        expect(createRunnerEnrollmentMock).toHaveBeenCalledOnce()
+    })
+
     it('keeps Windows and Linux enrollment commands separate and never copies a Hub token', async () => {
         renderPage()
         fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
@@ -124,6 +146,11 @@ describe('SettingsMachinesPage', () => {
         expect(command.value).toContain('install-hapi-runner.ps1')
         expect(command.value).toContain('https://hub.example.test')
         expect(command.value).toContain('-MaximumRedirection 0')
+        expect(command.value).not.toMatch(/ExecutionPolicy|WindowStyle|Bypass/i)
+        expect(command.value).toContain('Get-FileHash')
+        expect(command.value).toContain(__WINDOWS_INSTALLER_SHA256__)
+        expect(__WINDOWS_INSTALLER_SHA256__).toMatch(/^[a-f0-9]{64}$/)
+        expect(command.value.indexOf('Get-FileHash')).toBeLessThan(command.value.indexOf('powershell.exe'))
         expect(command.value).toContain('test-enrollment-code')
         expect(command.value).not.toContain('CLI_API_TOKEN')
         expect(copyToClipboardMock).toHaveBeenCalledWith(command.value)

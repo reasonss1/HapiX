@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { shareTargetPathnameFromBase } from './src/lib/sharePath'
 
@@ -88,6 +89,9 @@ export default defineConfig({
     appType: 'spa',
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),
+        __WINDOWS_INSTALLER_SHA256__: JSON.stringify(
+            createHash('sha256').update(readFileSync(resolve(__dirname, 'public/install-hapi-runner.ps1'))).digest('hex')
+        ),
     },
     server: {
         host: true,

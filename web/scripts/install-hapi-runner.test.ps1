@@ -77,6 +77,35 @@ try {
     $manifest.sha256 = '../untrusted'
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'manifest'
 
+    $installer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1'))
+    Assert-True ($installer -notmatch 'ExecutionPolicy|WindowStyle\s+Hidden') 'Installer overrides local security or hides PowerShell'
+    Assert-Rejected { Assert-ProjectRoots @() } 'project directory'
+    Assert-Rejected { Assert-ProjectRoots @('relative') } 'absolute local'
+    Assert-Rejected { Assert-ProjectRoots @([IO.Path]::GetPathRoot($root)) } 'drive root'
+    Assert-Rejected { Assert-ProjectRoots @($root) } 'dedicated project'
+    & {
+        $priorProfile = $env:USERPROFILE
+        $priorSystem = $env:SystemRoot
+        $priorLocal = $env:LOCALAPPDATA
+        $base = $root
+        $root = Join-Path $base 'runner'
+        try {
+            $env:USERPROFILE = Join-Path $base 'user'
+            $env:SystemRoot = Join-Path $base 'System'
+            $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'Local'
+            $project = Join-Path $env:USERPROFILE 'my project'
+            $sys = Join-Path $env:SystemRoot 'system32'
+            foreach ($dir in @($project,$sys,$env:LOCALAPPDATA)) { $null = [IO.Directory]::CreateDirectory($dir) }
+            Assert-Rejected { Assert-ProjectRoots @($env:USERPROFILE) } 'dedicated project'
+            Assert-Rejected { Assert-ProjectRoots @($sys) } 'dedicated project'
+            Assert-Rejected { Assert-ProjectRoots @($project,$env:LOCALAPPDATA) } 'dedicated project'
+            Assert-ProjectRoots @($project)
+        } finally {
+            $env:USERPROFILE = $priorProfile
+            $env:SystemRoot = $priorSystem
+            $env:LOCALAPPDATA = $priorLocal
+        }
+    }
     $supervisorLock = Join-Path $root 'supervisor.lock'
     $lease = Open-Exclusive $supervisorLock
     try {
@@ -141,11 +170,38 @@ exit $testLoginExit
         Assert-True ($version -eq [version]'0.37.4' -and $jwt -eq 'jwt' -and $custom) 'Missing authenticated Hub selection'
         '0.37.3'
     }
+    & {
+        function Start-Process { throw 'Policy rejected process' }
+        Assert-Rejected { Start-ManagedRunner @{} 'test' } 'Ask IT'
+        Assert-True ([IO.File]::Exists($stopFile)) 'Policy rejection should stop the supervisor'
+        [IO.File]::Delete($stopFile)
+    }
     function Stop-ManagedRunner { [IO.File]::WriteAllText($stopFile, '') }
     function Start-ManagedRunner { [IO.File]::Delete($stopFile) }
-    function Set-LoginShortcut { }
+    function Set-LoginShortcut([bool]$Enabled) { $script:shortcutEvents += @($Enabled) }
+    $script:shortcutEvents = @()
     $Action = 'Install'
+    & {
+        function Read-Host { 'NO' }
+        function Get-InstallToken { throw 'redeemed too early' }
+        Assert-Rejected { Install-Runner $null } 'Pairing cancelled'
+        Assert-True (![IO.File]::Exists($configPath)) 'Credentials saved before consent'
+    }
+    function Read-Host { 'YES' }
     Install-Runner $null
+    Assert-True ($shortcutEvents.Count -eq 0) 'Autostart must be opt-in'
+    & {
+        $Action = 'EnableAutoStart'
+        function Read-Host { 'no' }
+        Assert-Rejected { Invoke-Manager } 'No startup changes'
+    }
+    Assert-True ($shortcutEvents.Count -eq 0) 'Startup enabled without approval'
+    $Action = 'EnableAutoStart'
+    Invoke-Manager
+    $Action = 'DisableAutoStart'
+    Invoke-Manager
+    Assert-True ($shortcutEvents.Count -eq 2 -and $shortcutEvents[0] -and !$shortcutEvents[1]) 'Startup actions failed'
+    $Action = 'Install'
     $saved = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
     Assert-True ($saved.roots.Count -eq 1 -and $saved.roots[0] -eq $PWD.ProviderPath) 'Missing project folder'
     Assert-True ((Get-PlainToken $saved.credential) -eq 'example:team') 'Credential round trip'
@@ -156,7 +212,15 @@ exit $testLoginExit
     Assert-Rejected { Install-Runner $saved } 'namespace'
     $Action = 'Upgrade'
     function Install-Binary { '0.37.4' }
-    function Start-ManagedRunner { throw 'registration failed' }
+    & {
+        function Start-ManagedRunner { [IO.File]::WriteAllText($stopFile, ''); throw 'policy denial' }
+        function Start-Process { $script:unexpectedStart = $true }
+        Assert-Rejected { Install-Runner $saved } 'policy denial'
+        Assert-True (!$unexpectedStart) 'A denied launch must not retry'
+        Assert-True ([IO.File]::Exists($stopFile)) 'Policy rejection should stay stopped'
+        [IO.File]::Delete($stopFile)
+    }
+    function Start-ManagedRunner { [IO.File]::Delete($stopFile); throw 'registration failed' }
     function Start-Process { $script:restartRequested = $true }
     Save-Atomic $manager 'previous manager'
     Assert-Rejected { Install-Runner $saved } 'registration failed'
