@@ -153,7 +153,8 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1' || process.platf
 
             for (const source of [gpt, gemini]) {
                 const { name, baseUrl, apiKey } = source
-                await api('/codex-sources', { name, baseUrl, apiKey, defaultModel: 'shared-model' })
+                await api('/codex-sources', { name, baseUrl, apiKey, defaultModel: 'shared-model',
+                    ...(source === gemini ? { models: ['shared-model', 'explicit-model'] } : {}) })
             }
             const [sourceA, sourceB] = (await view()).sources
             expect(sourceA.name).toBe('GPT')
@@ -187,8 +188,14 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1' || process.platf
             const afterReconnect = await status(b.id, 'synced')
             expect(afterReconnect.active).toMatchObject({ version: 2, sourceId: sourceB.id })
 
+            const picked = [
+                { id: 'shared-model', isDefault: true },
+                { id: 'explicit-model', isDefault: false }
+            ]
+            expect((await api(`/machines/${b.id}/codex-models`)).models).toMatchObject(picked)
             const newA = await startSession(a)
             const newB = await startSession(b, 'explicit-model')
+            expect((await api(`/sessions/${newB}/codex-models`)).models).toMatchObject(picked)
             await turn(newA, 'READ_FIXTURE_A', 'Gemini')
             await turn(newB, 'READ_FIXTURE_B', 'Gemini')
             const oldCount = gpt.requests.length

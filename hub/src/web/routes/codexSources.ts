@@ -1,5 +1,7 @@
 import { Hono } from 'hono'
-import { CodexSourceInputSchema, CodexSourceSyncSchema } from '@hapi/protocol'
+import { bodyLimit } from 'hono/body-limit'
+import { CodexModelDiscoverySchema, CodexSourceInputSchema, CodexSourceSyncSchema } from '@hapi/protocol'
+import { ModelDiscoveryError } from '../../config/codexModelDiscovery'
 import type { CodexSourceSync } from '../../config/codexSources'
 import type { WebAppEnv } from '../middleware/auth'
 
@@ -13,6 +15,17 @@ export function createCodexSourceRoutes(sync: CodexSourceSync): Hono<WebAppEnv> 
     app.onError((_error, c) => c.json({ error: 'Codex source operation failed' }, 500))
 
     app.get('/codex-sources', async c => c.json(await sync.view()))
+    app.post('/codex-sources/models', bodyLimit({ maxSize: 32 * 1024 }), async c => {
+        const parsed = CodexModelDiscoverySchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ code: 'invalid_input' }, 400)
+        try {
+            return c.json({ models: await sync.discover(parsed.data) })
+        } catch (error) {
+            // Never forward provider error bodies, headers, connection errors or credentials.
+            const code = error instanceof ModelDiscoveryError ? error.code : 'unavailable'
+            return c.json({ code }, code === 'key_required' || code === 'unsafe_url' ? 400 : 502)
+        }
+    })
     app.post('/codex-sources', async c => {
         const parsed = CodexSourceInputSchema.safeParse(await c.req.json().catch(() => null))
         if (!parsed.success || !parsed.data.apiKey) return c.json({ error: 'Invalid Codex source' }, 400)

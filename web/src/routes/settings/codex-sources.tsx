@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CodexSourcesResponse, PublicCodexSource } from '@hapi/protocol'
+import { ApiError, type ApiClient } from '@/api/client'
+import type { CodexSourceInput, CodexSourcesResponse, PublicCodexSource } from '@hapi/protocol'
 import { SettingsPageContent, SettingsSection } from '@/components/settings/SettingsPrimitives'
 import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { useAppContext } from '@/lib/app-context'
@@ -28,6 +29,15 @@ export default function SettingsCodexSourcesPage() {
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState(false)
 
+    // Invalidate a machine's picker when its sync receipt arrives after activation.
+    useEffect(() => {
+        for (const device of query.data?.devices ?? []) {
+            if (device.status === 'synced') {
+                void queryClient.invalidateQueries({ queryKey: queryKeys.machineCodexModels(device.id) })
+            }
+        }
+    }, [queryClient, query.data?.devices, query.data?.active?.version])
+
     if (!owner) return <SettingsPageContent description={t('settings.codexSources.ownerOnly')}>{null}</SettingsPageContent>
     if (!query.data || !api) {
         return <SettingsPageContent description={t(query.isError ? 'settings.codexSources.loadError' : 'misc.loading')}>{null}</SettingsPageContent>
@@ -54,16 +64,12 @@ export default function SettingsCodexSourcesPage() {
         }
     }
 
-    function save(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault()
-        const values = new FormData(event.currentTarget)
-        const apiKey = String(values.get('apiKey') ?? '').trim()
-        void update(() => api!.saveCodexSource({
-            name: String(values.get('name') ?? ''),
-            baseUrl: String(values.get('baseUrl') ?? ''),
-            defaultModel: String(values.get('defaultModel') ?? ''),
-            ...(apiKey ? { apiKey } : {})
-        }, edited?.id), () => setEditor(null))
+    function save(source: CodexSourceInput) {
+        void update(async () => {
+            const response = await api.saveCodexSource(source, edited?.id)
+            setSelectedId(edited?.id ?? response.sources.at(-1)?.id)
+            return response
+        }, () => setEditor(null))
     }
 
     return (
@@ -79,6 +85,10 @@ export default function SettingsCodexSourcesPage() {
                             <select id="codex-source-selection" className={field} value={selected.id} disabled={busy || Boolean(editor)} onChange={event => setSelectedId(event.target.value)}>
                                 {sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
                             </select>
+                            <p className="break-all text-xs text-[var(--app-hint)]">
+                                {t('settings.codexSources.model')} · {selected.defaultModel}
+                                {selected.models && ' · ' + t('settings.codexSources.selected', { count: selected.models.length })}
+                            </p>
                         </div>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -96,31 +106,11 @@ export default function SettingsCodexSourcesPage() {
                             {t('settings.codexSources.add')}
                         </button>
                     </div>
+                    {selected && !editor && <p className="text-xs text-[var(--app-hint)]">{t('settings.codexSources.scope')}</p>}
                 </div>
                 {editor && (
-                    <form key={edited?.id ?? 'new'} className="space-y-3 p-3" onSubmit={save} autoComplete="off">
-                        <label className="block space-y-1 text-sm">
-                            <span>{t('settings.codexSources.name')}</span>
-                            <input name="name" className={field} defaultValue={edited?.name} maxLength={120} required />
-                        </label>
-                        <label className="block space-y-1 text-sm">
-                            <span>{t('settings.codexSources.url')}</span>
-                            <input name="baseUrl" type="url" className={field} defaultValue={edited?.baseUrl} maxLength={2048} placeholder="https://api.example.com/v1" required />
-                        </label>
-                        <label className="block space-y-1 text-sm">
-                            <span>{t('settings.codexSources.model')}</span>
-                            <input name="defaultModel" className={field} defaultValue={edited?.defaultModel} maxLength={200} required />
-                        </label>
-                        <label className="block space-y-1 text-sm">
-                            <span>{t('settings.codexSources.key')}{edited && ' · ••••••••'}</span>
-                            <input name="apiKey" type="password" autoComplete="new-password" className={field} required={!edited} maxLength={4096}
-                                placeholder={edited ? t('settings.codexSources.keyPlaceholder') : undefined} />
-                        </label>
-                        <div className="flex gap-2">
-                            <button type="submit" className={primary} disabled={busy}>{t('button.save')}</button>
-                            <button type="button" className={button} disabled={busy} onClick={() => setEditor(null)}>{t('button.cancel')}</button>
-                        </div>
-                    </form>
+                    <SourceEditor key={edited?.id ?? 'new'} source={edited} api={api} busy={busy}
+                        onSave={save} onCancel={() => { setEditor(null); setError(false) }} />
                 )}
             </SettingsSection>
             {error && <p role="alert" className="text-sm text-[var(--app-danger)]">{t('settings.codexSources.error')}</p>}
@@ -144,5 +134,167 @@ export default function SettingsCodexSourcesPage() {
                 ))}
             </SettingsSection>
         </SettingsPageContent>
+    )
+}
+
+function SourceEditor({ source, api, busy, onSave, onCancel }: {
+    source: PublicCodexSource | null
+    api: ApiClient
+    busy: boolean
+    onSave: (source: CodexSourceInput) => void
+    onCancel: () => void
+}) {
+    const { t } = useTranslation()
+    const [url, setUrl] = useState(source?.baseUrl ?? '')
+    const [key, setKey] = useState('')
+    const [selected, setSelected] = useState(source?.models ?? (source ? [source.defaultModel] : []))
+    const [defaultModel, setDefault] = useState(source?.defaultModel ?? '')
+    const [catalog, setCatalog] = useState<string[]>([])
+    const [search, setSearch] = useState('')
+    const [manual, setManual] = useState('')
+    const [refresh, setRefresh] = useState(0)
+    const [loading, setLoading] = useState(false)
+    const [problem, setProblem] = useState('')
+    const baseUrl = url.trim().replace(/\/+$/, '')
+    const apiKey = key.trim()
+    const reuse = Boolean(source && baseUrl === source.baseUrl)
+    const ready = Boolean(baseUrl && (apiKey || reuse))
+
+    useEffect(() => {
+        setProblem('')
+        setLoading(false)
+        setCatalog([])
+        if (!ready) return
+        if (!/^https:\/\//i.test(baseUrl)) {
+            setProblem('unsafe_url')
+            return
+        }
+        const controller = new AbortController()
+        const { signal } = controller
+        setLoading(true)
+        // Keep keys out of the query cache and cancel stale requests while editing.
+        const timer = setTimeout(async () => {
+            try {
+                const result = await api.discoverCodexModels({
+                    baseUrl, ...(apiKey ? { apiKey } : { id: source?.id })
+                }, signal)
+                if (!signal.aborted) setCatalog(result.models)
+            } catch (error) {
+                if (signal.aborted) return
+                const code = error instanceof ApiError && error.code
+                setProblem(code && ['rejected', 'invalid_list', 'unsafe_url', 'key_required'].includes(code)
+                    ? code : 'unavailable')
+            } finally {
+                if (!signal.aborted) setLoading(false)
+            }
+        }, apiKey ? 750 : 100)
+        return () => {
+            clearTimeout(timer)
+            controller.abort()
+        }
+    }, [api, source?.id, baseUrl, apiKey, ready, refresh])
+
+    const ids = new Set(selected)
+    const available = new Set(catalog)
+    const filter = search.trim().toLowerCase()
+    const visible = [...selected.filter(id => !available.has(id)), ...catalog]
+        .filter(id => id.toLowerCase().includes(filter))
+    const manualId = manual.trim()
+    const canAdd = Boolean(manualId && manualId !== 'auto' && !/[\s\x00-\x1f\x7f]/.test(manualId) && !ids.has(manualId) && selected.length < 2000)
+    function choose(next: string[]) {
+        setSelected(next)
+        if (!next.includes(defaultModel)) setDefault(next[0] ?? '')
+    }
+    function add() {
+        if (!canAdd) return
+        choose([...selected, manualId])
+        setManual('')
+        setSearch('')
+    }
+
+    return (
+        <form className="p-3" autoComplete="off" onSubmit={event => {
+            event.preventDefault()
+            if (!ready || busy || !defaultModel) return
+            const values = new FormData(event.currentTarget)
+            onSave({ name: String(values.get('name') ?? '').trim(), baseUrl, defaultModel, models: selected,
+                ...(apiKey ? { apiKey } : {}) })
+        }}>
+            <fieldset disabled={busy} className="min-w-0 space-y-3 text-sm">
+                <label className="block space-y-1">
+                    <span>{t('settings.codexSources.name')}</span>
+                    <input name="name" className={field} defaultValue={source?.name} maxLength={120} required />
+                </label>
+                <label className="block space-y-1">
+                    <span>{t('settings.codexSources.url')}</span>
+                    <input name="baseUrl" type="url" className={field} value={url} maxLength={2048}
+                        placeholder="https://api.example.com/v1" required onChange={event => {
+                            setUrl(event.target.value)
+                            setKey('')
+                        }} />
+                </label>
+                <label className="block space-y-1">
+                    <span>{t('settings.codexSources.key')}{reuse && ' · ••••••••'}</span>
+                    <input name="apiKey" type="password" autoComplete="new-password" className={field}
+                        value={key} onChange={event => setKey(event.target.value)} required={!reuse} maxLength={4096}
+                        placeholder={reuse ? t('settings.codexSources.keyPlaceholder') : undefined} />
+                </label>
+                {source && !reuse && !apiKey && (
+                    <p className="text-xs text-[var(--app-hint)]">{t('settings.codexSources.key_required')}</p>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong aria-live="polite">{t('settings.codexSources.selected', { count: selected.length })}</strong>
+                    <button type="button" className={button} disabled={!ready || loading} onClick={() => setRefresh(n => n + 1)}>
+                        {loading ? t('misc.loading') : t('settings.codexSources.refresh')}
+                    </button>
+                </div>
+                {problem && <p role="alert" className="text-sm text-[var(--app-danger)]">{t('settings.codexSources.' + problem)}</p>}
+                {catalog.length > 0 && (
+                    <div className="space-y-2">
+                        <p className="text-xs text-[var(--app-hint)]">{t('settings.codexSources.found', { count: catalog.length })}</p>
+                        <input type="search" value={search} className={field} placeholder={t('settings.codexSources.search')}
+                            aria-label={t('settings.codexSources.search')} onChange={e => setSearch(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} />
+                    </div>
+                )}
+                {(catalog.length > 0 || selected.length > 0) && (
+                    <div className="max-h-64 divide-y divide-[var(--app-divider)] overflow-y-auto rounded-lg border border-[var(--app-border)]">
+                        {!visible.length && <p className="p-2 text-[var(--app-hint)]">{t('settings.codexSources.noMatches')}</p>}
+                        {visible.map(id => (
+                            <label key={id} className="flex min-h-10 cursor-pointer items-center gap-2 px-3 py-2">
+                                <input type="checkbox" className="size-4 shrink-0 accent-[var(--app-link)]" checked={ids.has(id)}
+                                    disabled={selected.length >= 2000 && !ids.has(id)}
+                                    onChange={e => choose(e.target.checked ? [...selected, id] : selected.filter(item => item !== id))} />
+                                <span className="min-w-0 break-all">{id}</span>
+                                {catalog.length > 0 && !available.has(id) && (
+                                    <span className="ml-auto shrink-0 text-xs text-[var(--app-hint)]">{t('settings.codexSources.unlisted')}</span>
+                                )}
+                            </label>
+                        ))}
+                    </div>
+                )}
+                <div className="flex items-center gap-2">
+                    <input className={field + ' min-w-0'} value={manual} maxLength={200} aria-label={t('settings.codexSources.manual')}
+                        placeholder={t('settings.codexSources.manual')} onChange={e => setManual(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } }} />
+                    <button type="button" className={button + ' shrink-0'} disabled={!canAdd} onClick={add}>
+                        {t('settings.codexSources.addModel')}
+                    </button>
+                </div>
+                <label className="block space-y-1">
+                    <span>{t('settings.codexSources.model')}</span>
+                    <select name="defaultModel" className={field} disabled={!selected.length} required
+                        value={defaultModel} onChange={event => setDefault(event.target.value)}>
+                        {!selected.length && <option value="">{t('settings.codexSources.choose')}</option>}
+                        {selected.map(id => <option key={id} value={id}>{id}</option>)}
+                    </select>
+                </label>
+                <p className="text-xs text-[var(--app-hint)]">{t('settings.codexSources.saveHint')}</p>
+                <div className="flex gap-2">
+                    <button type="submit" className={primary} disabled={!ready || !defaultModel}>{t('button.save')}</button>
+                    <button type="button" className={button} onClick={onCancel}>{t('button.cancel')}</button>
+                </div>
+            </fieldset>
+        </form>
     )
 }

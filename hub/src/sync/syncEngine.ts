@@ -1,4 +1,5 @@
 import type { PluginRequest, PluginResponse } from '@hapi/protocol'
+import type { CodexSourceSync } from '../config/codexSources'
 /**
  * Sync Engine for HAPI Telegram Bot (Direct Connect)
  *
@@ -383,6 +384,7 @@ export class SyncEngine {
         private readonly io: Server,
         rpcRegistry: RpcRegistry,
         sseManager: SSEManager,
+        private readonly codexSources?: Pick<CodexSourceSync, 'catalog'>,
     ) {
         this.eventPublisher = new EventPublisher(sseManager, (event) => this.resolveNamespace(event))
         this.sessionCache = new SessionCache(store, this.eventPublisher, {
@@ -7273,7 +7275,11 @@ export class SyncEngine {
     }
 
     async listCodexModelsForMachine(machineId: string): Promise<RpcListCodexModelsResponse> {
-        return await this.rpcGateway.listCodexModelsForMachine(machineId)
+        const native = () => this.rpcGateway.listCodexModelsForMachine(machineId)
+        if (this.codexSources && this.getMachine(machineId)?.namespace === 'default') {
+            return this.codexSources.catalog(machineId, native)
+        }
+        return native()
     }
 
     async listOpencodeModelVariantsForMachine(machineId: string, cwd?: string | null): Promise<RpcListOpencodeModelVariantsResponse> {
@@ -7281,7 +7287,13 @@ export class SyncEngine {
     }
 
     async listCodexModelsForSession(sessionId: string): Promise<RpcListCodexModelsResponse> {
-        return await this.rpcGateway.listCodexModelsForSession(sessionId)
+        const native = () => this.rpcGateway.listCodexModelsForSession(sessionId)
+        const session = this.codexSources && this.getSession(sessionId)
+        const machineId = session?.metadata?.machineId
+        if (this.codexSources && machineId && session?.namespace === 'default') {
+            return this.codexSources.catalog(machineId, native, session.createdAt)
+        }
+        return native()
     }
 
     async listCodexSessionsForMachine(machineId: string, cwd?: string | null, sessionIds?: string[]) {

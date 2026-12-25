@@ -69,7 +69,7 @@ describe('MachineAgentTools', () => {
     it('shows a compatible build hint and skips the status request on a legacy Runner', () => {
         renderTools({ capabilities: [MACHINE_CAPABILITIES.AgentToolUpdates] })
         expect(screen.getByText('HAPI runner 0.36.0')).toBeTruthy()
-        expect(screen.getByText('This Runner needs a build that checks updates for Codex only. If your platform has a compatible custom HAPI build, install it using “Add new device (Linux)”.')).toBeTruthy()
+        expect(screen.getByText('This Runner needs a build that checks updates for Codex only. If your platform has a compatible custom HAPI build, install it using “Install Runner”.')).toBeTruthy()
         expect(getTools).not.toHaveBeenCalled()
         expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
     })

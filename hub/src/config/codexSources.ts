@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
     CodexSourceConfigSchema, CodexSourceReceiptSchema, CodexSourceSchema,
-    type CodexSourceConfig, type CodexSourceInput, type CodexSourcesResponse
+    type CodexSourceConfig, type CodexSourceInput, type CodexSourcesResponse, type CodexModelDiscovery
 } from '@hapi/protocol'
+import type { CodexModelsResponse } from '@hapi/protocol/apiTypes'
+import { discoverCodexModels, ModelDiscoveryError } from './codexModelDiscovery'
 import { z } from 'zod'
 import type { Store } from '../store'
 import type { CliSocketWithData } from '../socket/socketTypes'
@@ -13,7 +15,7 @@ const OWNER_NAMESPACE = 'default'
 const StateSchema = z.object({
     sources: z.array(CodexSourceSchema),
     active: CodexSourceConfigSchema.nullable(),
-    receipts: z.record(z.string(), CodexSourceReceiptSchema)
+    receipts: z.record(z.string(), CodexSourceReceiptSchema.extend({ syncedAt: z.number().optional() }))
 })
 
 function readState(settings: Settings): z.infer<typeof StateSchema> {
@@ -56,11 +58,40 @@ export class CodexSourceSync {
         }
     }
 
+    async discover(input: CodexModelDiscovery): Promise<string[]> {
+        if (input.apiKey) return discoverCodexModels(input.baseUrl, input.apiKey)
+        const state = readState(await readSettingsOrThrowCached(this.file))
+        const saved = state.sources.find(source => source.id === input.id)
+        if (!saved || saved.baseUrl !== input.baseUrl) throw new ModelDiscoveryError('key_required')
+        return discoverCodexModels(saved.baseUrl, saved.apiKey)
+    }
+
+    // Project on the Hub so deployed Runners can keep their native model RPC.
+    // Do not replace the picker of a session started before this device synced.
+    async catalog(machineId: string, native: () => Promise<CodexModelsResponse>, createdAt?: number): Promise<CodexModelsResponse> {
+        const connection = this.connections.get(machineId)
+        if (!connection?.supported || connection.attempt) return native()
+        const { active, receipts } = readState(await readSettingsOrThrowCached(this.file))
+        const receipt = Object.hasOwn(receipts, machineId) ? receipts[machineId] : undefined
+        if (!active?.source.models || receipt?.status !== 'synced' || receipt.version !== active.version
+            || (createdAt !== undefined && (!receipt.syncedAt || createdAt < receipt.syncedAt))) return native()
+        // Responses-compatible providers can advertise IDs the local CLI has
+        // never seen. Keep native reasoning/tier details where IDs match.
+        const result = await native().catch(() => null)
+        const known = new Map(result?.models?.map(model => [model.id, model]))
+        return {
+            success: true,
+            models: active.source.models.map(id => ({
+                ...known.get(id), id, displayName: id, isDefault: id === active.source.defaultModel
+            }))
+        }
+    }
+
     async save(input: CodexSourceInput, id?: string): Promise<boolean> {
         return updateSettings(this.file, settings => {
             const state = readState(settings)
             const existing = state.sources.find(source => source.id === id)
-            const apiKey = input.apiKey ?? existing?.apiKey
+            const apiKey = input.apiKey ?? (existing?.baseUrl === input.baseUrl ? existing.apiKey : undefined)
             if ((id && !existing) || !apiKey) return { settings, result: false, write: false }
             const source = { ...input, id: existing?.id ?? randomUUID(), apiKey }
             state.sources = existing ? state.sources.map(item => item.id === id ? source : item) : [...state.sources, source]
@@ -117,7 +148,7 @@ export class CodexSourceSync {
                         || !this.machines.getMachineByNamespace(id, OWNER_NAMESPACE)) {
                         return { settings, result: undefined, write: false }
                     }
-                    const result = { version: snapshot.version, status }
+                    const result = { version: snapshot.version, status, syncedAt: status === 'synced' ? Date.now() : undefined }
                     const previous = Object.hasOwn(state.receipts, id) ? state.receipts[id] : undefined
                     if (previous?.status === status) return { settings, result: undefined, write: false }
                     state.receipts = { ...state.receipts, [id]: result }

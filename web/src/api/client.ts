@@ -1,7 +1,7 @@
 import { HubClock } from '@/lib/hubClock'
 import type { AttachedJob } from '@hapi/protocol'
 import type { BranchConversationRequest, BranchConversationResponse } from '@hapi/protocol/apiTypes'
-import type { CarrierPingResponse, CodexSourceInput, CodexSourcesResponse } from '@hapi/protocol'
+import type { CarrierPingResponse, CodexModelDiscovery, CodexSourceInput, CodexSourcesResponse } from '@hapi/protocol'
 import type { PluginRequest, PluginResponse } from '@hapi/protocol'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
 import type {
@@ -1401,6 +1401,12 @@ export class ApiClient {
 
     async getCodexSources(): Promise<CodexSourcesResponse> {
         return await this.request('/api/codex-sources')
+    }
+
+    async discoverCodexModels(input: CodexModelDiscovery, signal?: AbortSignal): Promise<{ models: string[] }> {
+        return this.request('/api/codex-sources/models', {
+            method: 'POST', body: JSON.stringify(input), signal
+        })
     }
 
     async saveCodexSource(source: CodexSourceInput, id?: string): Promise<CodexSourcesResponse> {

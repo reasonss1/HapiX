@@ -48,6 +48,14 @@ sessions when requested through the hub. See the [architecture overview](./how-i
 
 Open **Settings → Devices** on the Hub. Select **Linux** or **Windows** and choose **Copy install command**. **Install Runner** displays the instructions and a link to the selected script. The script link never includes credentials. Run the command from a directory you want to make available on the device. On Linux, use Bash with curl or wget. The Linux installer sets up missing Node.js and Codex dependencies.
 
+### Select Codex models
+
+Open **Settings → Codex model sources** as the Hub owner and add or edit a source. With a public HTTPS API base URL such as `https://api.example.com/v1`, the editor loads the provider's `/models` list automatically. Changing the URL requires entering the API key again. Use **Refresh models** to check for new IDs or enter an ID manually when discovery is unavailable.
+
+Select one or more models that support streaming Responses and tool calls. Pick a default from the selection. The provider may also list audio, image or other models that cannot run Codex. Saving the list leaves running sessions and device credentials unchanged.
+
+**Sync to devices** distributes the source and its key to all supported managed devices, including devices that connect later. Once the device shows **Synced**, create a Codex session and choose the default or another selected model. This list controls the picker. The provider determines which models the key can access.
+
 ### Connect Windows to an existing Hub
 
 On a managed computer, obtain approval for the application, remote access and the project scope before installation. Leave endpoint protection and PowerShell policy in place. If a policy blocks a launch, stop and ask your administrator to review the event.
