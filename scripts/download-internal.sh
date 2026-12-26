@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download a verified personal-fork binary without installing build tools or
+# Download a verified HapiX binary without installing build tools or
 # changing the running HAPI installation. The device's agent handles activation.
 set -eu
 
@@ -47,7 +47,7 @@ trap cleanup 0
 trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$root/.download.XXXXXXXX")
 
-base=https://github.com/reasonss1/hapi/releases/download/$tag
+base=https://github.com/reasonss1/HapiX/releases/download/$tag
 asset=hapi-$platform-$arch.tar.gz
 download() {
     curl --http1.1 --fail --location --silent --show-error \

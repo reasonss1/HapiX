@@ -99,7 +99,7 @@ describe('SettingsMachinesPage', () => {
 
         fireEvent.click(screen.getByRole('button', { name: '一键安装 Runner' }))
 
-        const command = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'HAPI 安装命令' })
+        const command = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX 安装命令' })
         expect(command.value).toContain('https://hub.example.test')
         expect(command.value).toContain('test-enrollment-code')
         expect(command.value).toContain('/install-hapi-runner.sh')
@@ -130,7 +130,7 @@ describe('SettingsMachinesPage', () => {
     it('does not issue a Windows pairing code just by switching from Linux instructions', async () => {
         renderPage()
         fireEvent.click(screen.getByRole('button', { name: 'Install Runner' }))
-        await screen.findByRole('textbox', { name: 'HAPI install command' })
+        await screen.findByRole('textbox', { name: 'HapiX install command' })
         fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
         expect(screen.queryByRole('textbox')).toBeNull()
         expect(createRunnerEnrollmentMock).toHaveBeenCalledOnce()
@@ -142,7 +142,7 @@ describe('SettingsMachinesPage', () => {
         expect(createRunnerEnrollmentMock).not.toHaveBeenCalled()
         fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }))
         await screen.findByText('Install command copied.')
-        const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HAPI install command' })
+        const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX install command' })
         expect(command.value).toContain('install-hapi-runner.ps1')
         expect(command.value).toContain('https://hub.example.test')
         expect(command.value).toContain('-MaximumRedirection 0')
@@ -213,7 +213,7 @@ describe('SettingsMachinesPage', () => {
 
         expect((await screen.findByRole('alert')).textContent).toMatch(/copy the selected command manually/i)
         expect(screen.getByText('Enter your server access token when prompted in Terminal.')).toBeTruthy()
-        const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HAPI install command' })
+        const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX install command' })
         await waitFor(() => expect(document.activeElement).toBe(command))
         expect(command.selectionEnd).toBe(command.value.length)
         expect(command.value).toMatch(/'https:\/\/hub\.example\.test'$/)
@@ -237,7 +237,7 @@ describe('SettingsMachinesPage', () => {
         expect(screen.getByRole('button', { name: 'Rename workstation.local' })).toBeTruthy()
         expect(screen.getByText('workstation.local · linux')).toBeTruthy()
         const details = openDetails()
-        expect(within(details).getByText('HAPI runner 1.0.0')).toBeTruthy()
+        expect(within(details).getByText('HapiX runner 1.0.0')).toBeTruthy()
     })
 
     it('reveals performance and directories from the collapsed device details', () => {
@@ -480,7 +480,7 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Delete workstation.local' }))
 
         const dialog = screen.getByRole('dialog')
-        expect(within(dialog).getByText(/HAPI sessions and Runner, then permanently delete its Hub registration/)).toBeTruthy()
+        expect(within(dialog).getByText(/HapiX sessions and Runner, then permanently delete its Hub registration/)).toBeTruthy()
         expect(within(dialog).getByText(/Original Codex/)).toBeTruthy()
         expect(within(dialog).getByText(/shared connection token is not revoked/)).toBeTruthy()
         fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))

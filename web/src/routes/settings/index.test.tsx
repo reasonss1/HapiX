@@ -584,6 +584,7 @@ describe('responsive settings pages', () => {
     it('renders About metadata on its own route page', () => {
         renderPage(<SettingsAboutPage />)
         expect(screen.queryByText('Companion')).not.toBeInTheDocument()
+        expect(screen.getByText('HapiX')).toBeInTheDocument()
         expect(screen.getByText('App Version')).toBeInTheDocument()
         expect(screen.getByText(String(__APP_VERSION__))).toBeInTheDocument()
         expect(screen.getByText('Protocol Version')).toBeInTheDocument()
@@ -597,7 +598,7 @@ describe('responsive settings pages', () => {
         expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument()
         const input = container.querySelector('input[type="file"]') as HTMLInputElement
         fireEvent.change(input, { target: { files: [new File(['{}'], 'other.json', { type: 'application/json' })] } })
-        expect(await screen.findByRole('alert')).toHaveTextContent('not a HAPI settings export')
+        expect(await screen.findByRole('alert')).toHaveTextContent('not a HapiX settings export')
         expect(localStorage.getItem('hapi-appearance')).toBe('dark')
     })
 

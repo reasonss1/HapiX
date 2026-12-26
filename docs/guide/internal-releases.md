@@ -1,13 +1,15 @@
-# Linux internal releases
+# HapiX internal releases
 
-Linux x64 devices can download a compiled binary from an **internal prerelease** in [reasonss1/hapi](https://github.com/reasonss1/hapi/releases). They do not need Git, Bun, npm, or a source checkout. The binary includes the CLI, Runner, Hub, and web assets. The Hub can also distribute a separately packaged Windows x64 build.
+A Git tag identifies the source revision. Local Hub deployments can serve their own Runner builds without uploading a GitHub release. For those deployments, use **Settings → Devices** on your Hub.
+
+When a prerelease has been published, Linux x64 devices can download a compiled binary from an **internal prerelease** in [reasonss1/HapiX](https://github.com/reasonss1/HapiX/releases). They do not need Git, Bun, npm, or a source checkout. The binary includes the CLI, Runner, Hub, and web assets. The Hub can also distribute a separately packaged Windows x64 build.
 
 Choose the same release tag on every device. Download `hapi-linux-x64.tar.gz`, or use the release's `download-internal.sh` helper. Check `release-manifest.json` for the full source commit and `checksums.txt` for SHA-256 hashes; the CLI version alone may match an upstream version.
 
 Substitute the selected release tag for `TAG`:
 
 ```sh
-curl --http1.1 -fsSL https://github.com/reasonss1/hapi/releases/download/TAG/download-internal.sh | sh -s -- TAG
+curl --http1.1 -fsSL https://github.com/reasonss1/HapiX/releases/download/TAG/download-internal.sh | sh -s -- TAG
 ```
 
 The helper downloads the archive, verifies its SHA-256 hash and manifest, and checks the extracted executable. It saves the result under `$HAPI_HOME/internal-releases/TAG` (default `~/.hapi/internal-releases/TAG`). It does not replace the installation or restart any process.
@@ -18,23 +20,23 @@ After activation, verify that the device is online, advertises `agent-tool-updat
 
 ## Build a new internal release
 
-Every release must have a strictly newer numeric HAPI version, including installer hotfixes and releases that change only the Hub or Runner. Increment the patch version for fixes. The first version after the legacy `0.36.5` builds can be `0.36.6`.
+Every release must have a strictly newer numeric HapiX version, including installer hotfixes and releases that change only the Hub or Runner. Increment the patch version for fixes.
 
-From the repository root, use the existing version helper, refresh the lockfile, then validate against the versions running on the deployment targets. For example, to release `0.36.6` when the latest deployed version is `0.36.5`:
+From the repository root, use the existing version helper, refresh the lockfile, then validate against the versions running on the deployment targets. For example, to release `0.37.10` when the latest deployed version is `0.37.9`:
 
 ```sh
-bun -e 'import { updateReleaseVersions } from "./cli/scripts/release-version.ts"; updateReleaseVersions(process.cwd(), "0.36.6")'
+bun -e 'import { updateReleaseVersions } from "./cli/scripts/release-version.ts"; updateReleaseVersions(process.cwd(), "0.37.10")'
 bun install --lockfile-only
-bun scripts/check-internal-release-version.mjs internal-v0.36.6 0.36.5
+bun scripts/check-internal-release-version.mjs internal-v0.37.10 0.37.9
 ```
 
-Commit the code and version changes together. Push the tested commit and an immutable `internal-v<version>` tag to the personal fork. CI requires the tag, CLI version and shared version to agree, and the version to be newer than earlier internal tags. It builds and smoke-tests the Linux x64 executable, packages it with the commit and hashes, and publishes a prerelease in the same fork. For manual Hub or Runner deployments, run the same version check before building and package the exact Git commit that passed it.
+Commit the code and version changes together. Create an immutable `internal-v<version>` tag on the tested commit. With GitHub Actions enabled, pushing this tag to `reasonss1/HapiX` triggers a public prerelease. CI requires the tag, CLI version and shared version to agree, and the version to be newer than earlier internal tags. It builds and smoke-tests the Linux x64 executable, packages it with the commit and hashes, and publishes a prerelease in HapiX. For manual Hub or Runner deployments, run the same version check before building and package the exact Git commit that passed it.
 
 Activate the build on the Hub and each target Runner using the release manifest for that commit. Compare the reported version and executable hash after each activation. If an already published release needs a fix, increment the version again and create a new tag.
 
 ## Local Hub activation and cleanup
 
-For this fork's local Linux Hub, use a fresh private build directory directly under
+For the local HapiX Linux Hub, use a fresh private build directory directly under
 `~/work` for each version. Pass it as `--outdir "$stage"` to the CLI builds.
 Keep the checkout separate and the staging directories writable.
 The host-specific `$stage/activate.py` must install

@@ -157,14 +157,14 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
         $version = $tag.Substring(1)
         $reported = & $candidate --version 2>&1
         if ($LASTEXITCODE -ne 0 -or "$reported" -notmatch ('\b' + [regex]::Escape($version) + '$')) {
-            throw 'The verified HAPI executable could not run or reported a different version.'
+            throw 'The verified HapiX executable could not run or reported a different version.'
         }
         $dir = Join-Path $root $tag
         $null = [IO.Directory]::CreateDirectory($dir)
         $target = Join-Path $dir 'hapi.exe'
         if ([IO.File]::Exists($target)) {
             if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $candidate).Hash) {
-                throw 'Existing HAPI executable differs from the verified build.'
+                throw 'Existing HapiX executable differs from the verified build.'
             }
         } else { [IO.File]::Move($candidate, $target) }
         return $version
@@ -345,7 +345,7 @@ function Start-Supervisor($Config) {
     try {
         Set-RunnerEnvironment $Config
         Assert-ProjectRoots $Config.roots
-        Write-Host "HAPI Runner for $origin. Keep this window open. Use the Stop action to stop the Runner."
+        Write-Host "HapiX Runner for $origin. Keep this window open. Use the Stop action to stop the Runner."
         $env:CLI_API_TOKEN = Get-PlainToken $Config.credential
         $exe = Get-RunnerPath $Config
         $flags = foreach ($path in $Config.roots) { '--workspace-root'; $path }
@@ -358,7 +358,7 @@ function Start-Supervisor($Config) {
                 $outcome = "exit $LASTEXITCODE"
             } catch {
                 [IO.File]::WriteAllText((Join-Path $root 'last-exit.txt'), "$([datetime]::UtcNow.ToString('o')) launch failed")
-                throw 'Windows could not start HAPI. Check application policy with your administrator.'
+                throw 'Windows could not start HapiX. Check application policy with your administrator.'
             }
             if ([IO.File]::Exists($stopFile)) { break }
             [IO.File]::WriteAllText((Join-Path $root 'last-exit.txt'), "$([datetime]::UtcNow.ToString('o')) $outcome")
@@ -399,7 +399,7 @@ function Start-ManagedRunner($Config, [string]$Jwt) {
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
         Start-Sleep -Seconds 1
         if (Test-ConnectionToRunner $Jwt $Config) {
-            Write-Host "HAPI $($Config.version) online at $origin."
+            Write-Host "HapiX $($Config.version) online at $origin."
             if ($Config.custom) { Show-CodexSourceStatus $Jwt }
             return
         }
@@ -498,7 +498,7 @@ function Install-Runner($Previous) {
         # Retire legacy startup entries. New enrollments do not create a shortcut.
         if ($Previous -and !$Previous.visibleSupervisor) { Set-LoginShortcut $false }
         if ($Action -eq 'Upgrade' -and $wasStopped) {
-            Write-Host "Installed HAPI $selected. Runner is stopped."
+            Write-Host "Installed HapiX $selected. Runner is stopped."
         } else {
             $startupAttempted = $true
             Start-ManagedRunner $next $jwt
@@ -603,7 +603,7 @@ function Invoke-Manager {
             }
             [IO.File]::Delete($configPath)
             [IO.File]::Delete($manager)
-            Write-Host "Runner uninstalled. Local HAPI data retained in $root\data."
+            Write-Host "Runner uninstalled. Local HapiX data retained in $root\data."
         }
     }
 }
@@ -627,7 +627,7 @@ $null = [IO.Directory]::CreateDirectory($root)
 $management = $null
 if ($Action -notin 'Supervise','Resume','Diagnose') {
     $management = Open-Exclusive (Join-Path $root 'management.lock')
-    if (!$management) { throw 'Another HAPI management operation is running.' }
+    if (!$management) { throw 'Another HapiX management operation is running.' }
 }
 $savedEnvironment = @{}
 foreach ($name in 'CLI_API_TOKEN','HAPI_HOME','HAPI_API_URL','HAPI_DISABLE_VERSION_HANDOFF','HAPI_RUNNER_SUPERVISED','HAPI_EXTRA_HEADERS_JSON','CODEX_HOME','PATH') {

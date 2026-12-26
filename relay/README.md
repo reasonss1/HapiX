@@ -172,7 +172,7 @@ docker run -d --name hapi-push-relay --restart unless-stopped \
 The mounted `.p8` and service-account files must be readable by the container's `bun` user (UID 1000).
 Use `production` for TestFlight/App Store and `sandbox` for development-signed
 apps. For a pinned deployment, replace `latest` with a published
-`sha-<full-commit-sha>` tag or image digest from the workflow output.
+`sha-<full-commit-sha>` tag or image digest from the registry.
 
 Terminate TLS in front of it (for example, Caddy on the same host) — hubs POST
 envelopes over the public internet. If the proxy overwrites `X-Forwarded-For`
@@ -192,19 +192,11 @@ FCM itself is [no-cost](https://firebase.google.com/pricing), subject to
 [project/device quotas](https://firebase.google.com/docs/cloud-messaging/throttling-and-quotas);
 relay hosting and bandwidth are separate costs.
 
-### Publishing images
+### Building images
 
-The [Push Relay Image workflow](../.github/workflows/push-relay-image.yml)
-runs the relay type check and tests, then builds both architectures. Pushes to
-`main` affecting `relay/`, the workflow, or its dependency/type-check inputs
-publish `latest` and `sha-<full-commit-sha>`. Pull requests build without
-publishing. To publish manually, run **Actions → Push Relay Image → Run
-workflow** on `main`; dispatches on other branches only validate and build.
-
-Publishing uses the repository's `GITHUB_TOKEN` with `packages: write`; no
-registry credential needs to be added. After the first successful run, set
-the `hapi-push-relay` package visibility to **Public** in GitHub Packages so
-servers can pull without logging in. Forks publish under their own owner.
+The [HapiX relay workflow](../.github/workflows/push-relay-image.yml)
+runs the relay type check and tests and builds both architectures without
+publishing images. The registry examples above use upstream images.
 
 For local development, building from source remains available from the repo
 root:

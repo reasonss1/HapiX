@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 fail() {
-    printf 'HAPI setup failed: %s\n' "$*" >&2
+    printf 'HapiX setup failed: %s\n' "$*" >&2
     exit 1
 }
 
@@ -96,7 +96,7 @@ if ! node_available; then
         mkdir -p -- "$runtimes"
         stage=$(mktemp -d "$runtimes/.install.XXXXXXXX")
         archive=$stage/node.tar.gz
-        printf 'Installing Node.js %s and npm for HAPI…\n' "$node_version"
+        printf 'Installing Node.js %s and npm for HapiX…\n' "$node_version"
         download "https://nodejs.org/dist/v$node_version/$distribution.tar.gz" "$archive" https ||
             fail 'Could not download the official Node.js archive.'
         checksum=$(sha256sum < "$archive") || fail 'Could not verify the Node.js archive.'

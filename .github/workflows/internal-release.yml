@@ -1,4 +1,4 @@
-name: Internal Release
+name: HapiX Internal Release
 
 on:
     push:
@@ -20,8 +20,8 @@ concurrency:
 
 jobs:
     release:
-        # This personal channel must never publish into the upstream repository.
-        if: github.repository == 'reasonss1/hapi'
+        # Only publish internal tags in the independent HapiX repository.
+        if: github.repository == 'reasonss1/HapiX'
         runs-on: ubuntu-latest
         timeout-minutes: 45
         defaults:
@@ -198,7 +198,7 @@ jobs:
                       checksums.append(f'{digest}  {path.name}\n')
                   (output / 'checksums.txt').write_text(''.join(checksums))
                   PY
-            - name: Publish personal prerelease after verifying all assets
+            - name: Publish HapiX prerelease after verifying all assets
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
@@ -213,8 +213,8 @@ jobs:
                   repository = os.environ['GITHUB_REPOSITORY']
                   tag = os.environ['RELEASE_TAG']
                   source_sha = os.environ['SOURCE_SHA']
-                  if repository != 'reasonss1/hapi':
-                      raise SystemExit('This release channel is restricted to reasonss1/hapi')
+                  if repository.casefold() != 'reasonss1/hapix':
+                      raise SystemExit('This release channel is restricted to reasonss1/HapiX')
                   base = f'https://api.github.com/repos/{repository}'
                   def api(path):
                       request = urllib.request.Request(base + path, headers={
@@ -257,7 +257,7 @@ jobs:
                   if release is None:
                       notes = Path(os.environ['RUNNER_TEMP']) / 'internal-release-notes.md'
                       notes.write_text(
-                          f'Personal HAPI internal build from `{source_sha}`.\n\n'
+                          f'HapiX internal build from `{source_sha}`.\n\n'
                           'Prebuilt Linux x64 CLI, Runner, Hub and web assets; no Bun or source checkout is needed on devices.\n\n'
                           'Download `hapi-linux-x64.tar.gz` and verify it using `checksums.txt`. '
                           '`download-internal.sh` downloads and verifies the Linux binary '
@@ -268,7 +268,7 @@ jobs:
                       # The verified tag already exists; do not ask the token
                       # to create another ref or resolve a different target.
                       gh('create', tag, '--draft', '--prerelease', '--verify-tag',
-                         '--title', f'HAPI internal {tag}', '--notes-file', str(notes))
+                         '--title', f'HapiX internal {tag}', '--notes-file', str(notes))
                   files = sorted(Path('cli/internal-release-artifacts').iterdir())
                   gh('upload', tag, *map(str, files), '--clobber')
                   release = find_release()
@@ -299,6 +299,8 @@ jobs:
                   from pathlib import Path
 
                   manifest = json.loads(Path(os.environ['DOWNLOADED_MANIFEST']).read_text())
+                  if manifest['repository'] != os.environ['GITHUB_REPOSITORY'] or manifest['tag'] != os.environ['RELEASE_TAG']:
+                      raise SystemExit('The downloaded release belongs to another repository or tag.')
                   if manifest['commit'] != os.environ['SOURCE_SHA']:
                       raise SystemExit('The downloaded release does not match the source commit built by this workflow.')
                   print('Published Linux x64 download verified against source commit:', manifest['commit'])

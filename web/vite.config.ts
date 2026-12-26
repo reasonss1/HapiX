@@ -119,9 +119,9 @@ export default defineConfig({
             srcDir: 'src',
             filename: 'sw.ts',
             manifest: {
-                name: 'HAPI',
-                short_name: 'HAPI',
-                description: 'AI-powered development assistant',
+                name: 'HapiX',
+                short_name: 'HapiX',
+                description: 'Manage AI coding sessions, tasks and devices in HapiX.',
                 // An installed Android WebAPK stores theme_color once at install time and uses it
                 // as a fixed toolbar color, so any value here pins the status bar to one appearance.
                 // With none, Chrome falls back to white in light mode and black in dark mode. That
@@ -194,7 +194,7 @@ export default defineConfig({
                     }
                 ],
                 // Web Share Target — Android Chrome routes POSTs to /share
-                // when the user picks HAPI in the system share sheet. The
+                // when the user picks HapiX in the system share sheet. The
                 // service worker (`web/src/sw.ts`) intercepts POST /share,
                 // stashes the multipart payload in IndexedDB, and 303-
                 // redirects to /share?id=<transferId> for the SPA picker.

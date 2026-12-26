@@ -1,4 +1,11 @@
-# Local integration of upstream v0.37.3
+# HapiX integration notes
+
+[HapiX](README.md) is independently maintained at `reasonss1/HapiX`.
+The `upstream` branch records the unmodified [tiann/hapi v0.37.3](https://github.com/tiann/hapi/tree/v0.37.3) baseline.
+Development takes place on `dev`, with stable changes on `main`.
+The references below describe earlier integration work and its original sources.
+
+## Integration of upstream v0.37.3
 
 The integration merges upstream tag `v0.37.3` (`12f090e00`) into
 `internal-v0.36.11` (`74b8c717`). The internal history starts at a source
@@ -43,17 +50,19 @@ Integration fixes:
 - Keep the process-wide Hub test configuration directory alive until process
   exit so later test files can use the shared singleton.
 
-## Build
+## Linux x64 build
 
-Use Bun 1.4.4 with the checked-in lockfile. The distributed source bundle also
-includes the Linux x64 tunwg build input and its license. Other targets can use
-`bun run download:tunwg` before compiling.
+Use Bun 1.4.4 with the checked-in lockfile. A fresh checkout needs the
+tunwg build input. The [quick start](README.md) uses `build:single-exe`
+to fetch it automatically. For separate build steps, run the following
+from the repository root.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 bun typecheck
 bun run test
 bun run gen:fixtures
+bun run download:tunwg
 bun run build:web
 bun run --cwd hub generate:embedded-web-assets
 bun run --cwd cli scripts/build-executable.ts --with-web-assets --target bun-linux-x64-baseline
@@ -64,7 +73,7 @@ records the full integrated source commit, binary hash and source archive hash.
 Generated web assets, dependency trees, deployment credentials, databases and
 conversation content are not source inputs and are excluded from the archive.
 
-## Database migration and rollback
+## Historical migration from internal-v0.36.11
 
 The Hub migrates SQLite schema 36 to 39. Before activation, stop writes,
 make a consistent backup with the SQLite backup API and verify the backup

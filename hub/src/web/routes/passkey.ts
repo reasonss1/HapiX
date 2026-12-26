@@ -168,10 +168,10 @@ async function optionsFor(
     const existing = deps.store.passkeys.listByNamespace(ns).filter((p) => p.rpId === PASSKEY_RP_ID)
     const account = ns === 'default' ? 'hapi' : `hapi:${ns}`
     const options = await generateRegistrationOptions({
-        rpName: 'HAPI', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
+        rpName: 'HapiX', rpID: PASSKEY_RP_ID, challenge: Buffer.from(challenge, 'base64url'),
         userID: await passkeyUserHandle(deps.jwtSecret, ns, hub),
         userName: `${account}@${new URL(hub).host}`,
-        userDisplayName: `HAPI · ${new URL(hub).host}${ns === 'default' ? '' : ` (${ns})`}`,
+        userDisplayName: `HapiX · ${new URL(hub).host}${ns === 'default' ? '' : ` (${ns})`}`,
         attestationType: 'none',
         excludeCredentials: existing.map((p) => ({ id: p.id, transports: p.transports })),
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' }

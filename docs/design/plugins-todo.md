@@ -1,15 +1,10 @@
 # HAPI 插件管理与 Microsoft To Do 首版草案
 
-状态：后续可选的 To Do 工作流设计。当前首版以 [MCP 接入和 Skill 安装](../guide/plugins.md) 为范围，Microsoft To Do 通过现成 MCP 服务接入。本文中的待办工作台、领取、接力和人工验收未实现。
+> 历史设计记录。当前 HapiX 已有「设置 → 插件」和「待办」页面，待办路由为 `/todos`。下文保留最初的方案与备选路径，实际配置和功能范围请参考 [MCP 与 Skills 指南](../guide/plugins.md) 和 [插件开发说明](https://github.com/reasonss1/HapiX/blob/main/PLUGIN_DEVELOPMENT.md)。
 
-## 分支与维护方式
+## 来源
 
-- 功能分支：`feat/plugins-todo`。
-- 源码协作仓库：[`reasonss1/hapi-plugins`](https://github.com/reasonss1/hapi-plugins)，开发入口见[交接说明](../../PLUGIN_DEVELOPMENT.md)。
-- 起点：上游 v0.36.0 发布提交 `8ff6bd12fae6da205cb50edb9710470c0c0429e6`，来自本机已有 Git 历史；创建分支时未核对远端最新 main。
-- 使用独立 Git worktree，保留现有部署源码及其他分支。设备管理、翻译确认按钮等已有本地改动不属于本功能。
-- 源码提交到独立 GitHub 仓库供其他 Agent 协作。后续可分别提交通用插件入口和 To Do 集成供上游评估；若上游不接收，在独立分支持续维护。向上游创建 issue、提 PR 或部署另行确定。
-- 后续启动验证前，单独评估本机已有的 `8735877`（passkey reflect-metadata 修复）是否需要作为前置修复；不将其包装成插件功能。
+首版方案来自 `reasonss1/hapi-plugins` 的 `feat/plugins-todo` 分支，基于 [tiann/hapi](https://github.com/tiann/hapi) v0.36.0 发布提交 `8ff6bd12fae6da205cb50edb9710470c0c0429e6`。后续集成由 [reasonss1/HapiX](https://github.com/reasonss1/HapiX) 维护，详见[集成记录](https://github.com/reasonss1/HapiX/blob/main/LOCAL-CHANGES.md)。
 
 ## 已明确的产品需求
 
@@ -96,8 +91,8 @@ HAPI 使用稳定的内部 task ID，关联微软账号、外部 list/task ID、
 
 ## 源码接入点与依据
 
-- 设置导航：[categories.ts](../../web/src/routes/settings/categories.ts)、[SettingsNav.tsx](../../web/src/components/settings/SettingsNav.tsx)、[router.tsx](../../web/src/router.tsx)。
-- 现有协作模型：[Work Graph](../../shared/src/workGraph.ts)；现有能力见 [Agent 文档](../guide/agents.md) 和 [会话进程进度](../guide/session-jobs.md)。
+- 设置导航：[categories.ts](https://github.com/reasonss1/HapiX/blob/main/web/src/routes/settings/categories.ts)、[SettingsNav.tsx](https://github.com/reasonss1/HapiX/blob/main/web/src/components/settings/SettingsNav.tsx)、[router.tsx](https://github.com/reasonss1/HapiX/blob/main/web/src/router.tsx)。
+- 现有协作模型：[Work Graph](https://github.com/reasonss1/HapiX/blob/main/shared/src/workGraph.ts)；现有能力见 [Agent 文档](../guide/agents.md) 和 [会话进程进度](../guide/session-jobs.md)。
 - [Microsoft To Do 任务模型](https://learn.microsoft.com/en-us/graph/api/resources/todotask?view=graph-rest-1.0)。
 - [更新任务及权限](https://learn.microsoft.com/en-us/graph/api/todotask-update?view=graph-rest-1.0)。
 - [关联外部任务入口](https://learn.microsoft.com/en-us/graph/api/resources/linkedresource?view=graph-rest-1.0)。

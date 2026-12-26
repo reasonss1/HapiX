@@ -21,6 +21,7 @@ import {
     shouldShowSessionSidebar,
 } from '@/lib/sessionNavigation'
 import { App } from '@/App'
+import { AppBrand } from '@/components/AppBrand'
 import { SessionChat } from '@/components/SessionChat'
 import { SessionList } from '@/components/SessionList'
 import { SidebarShowButton } from '@/components/SidebarToggle'
@@ -407,7 +408,13 @@ function SessionsPage() {
 }
 
 function SessionsIndexPage() {
-    return null
+    const { t } = useTranslation()
+    return (
+        <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+            <AppBrand />
+            <p className="text-sm text-[var(--app-hint)]">{t('sessions.choose')}</p>
+        </div>
+    )
 }
 
 /**

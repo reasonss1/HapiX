@@ -1,28 +1,24 @@
 ---
-description: "Install HAPI, start a hub with the built-in relay, and control your first coding agent session from your phone in a few minutes."
+description: "Install HapiX, start the Hub and open your first coding session in a browser."
 ---
 
 # Quick Start
 
 <Steps>
 
-## Install HAPI
+## Install HapiX
 
-```bash
-npm install -g @twsxtd/hapi --registry=https://registry.npmjs.org
-```
-
-Other install options (Homebrew, npx, prebuilt binary, source): [Installation](./installation.md#install-the-cli)
+[Build the HapiX executable](./installation.md#build-hapix-from-source) and add it to your PATH. HapiX keeps the `hapi` command. If your Hub is already running, use its [Devices page](./installation.md#install-a-runner-from-the-hub) to add a Runner and skip the Hub startup step.
 
 ## Start the hub
 
 ```bash
-hapi hub --relay
+hapi hub --no-relay
 ```
 
-On first run, HAPI prints an access token and saves it to `~/.hapi/settings.json`. The terminal displays a web URL and two QR codes for web access and native app pairing.
+On first run, HapiX prints an access token and saves it to `~/.hapi/settings.json`. Open the local Hub at `http://127.0.0.1:3006` in a browser.
 
-Details and local-only mode: [Hub setup](./installation.md#hub-setup)
+For access from another device, see [Hub setup](./installation.md#hub-setup).
 
 ## Start a coding session
 
@@ -36,16 +32,15 @@ To start one directly, use `hapi claude`, `hapi codex`, or another
 
 ## Open the UI
 
-- **Web / PWA (free):** open the web URL shown in the terminal, or scan the web QR code. Enter your access token if prompted. After that first sign-in you can add a passkey in Settings and use it instead of the token ([Authentication](./authentication.md)).
-- **Native iOS / Android (paid):** install HAPI from the [App Store](https://apps.apple.com/app/id6805699104) or [Google Play](https://play.google.com/store/apps/details?id=run.hapi.companion), then scan the companion QR or enter the HTTPS hub URL and access token. See [Native apps](./native-apps.md) for pairing.
+Open your HapiX Hub address. Enter your access token if prompted. After that first sign-in you can add a passkey in Settings and use it instead of the token ([Authentication](./authentication.md)).
 
 </Steps>
 
 ## Next steps
 
 - [Seamless Handoff](./how-it-works.md#seamless-handoff) - Switch between terminal and phone seamlessly
-- [Hub setup](./installation.md#hub-setup) - Access HAPI from anywhere
+- [Hub setup](./installation.md#hub-setup) - Access HapiX from anywhere
 - [Notifications](./notifications.md) - Native app, Web Push, Telegram and ServerChan notifications
-- [Deployment](./deployment.md) - Run HAPI as a persistent background service
+- [Deployment](./deployment.md) - Run HapiX as a persistent background service
 - [Native apps](./native-apps.md) - Build, pair and use the iOS / Android clients
 - [Install the PWA](./pwa.md) - Add the web app to your home screen

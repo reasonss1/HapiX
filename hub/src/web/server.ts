@@ -470,10 +470,10 @@ export function createWebApp(options: {
         app.get('/', (c) => {
             return c.html(`<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>HAPI Hub</title></head>
+<head><meta charset="utf-8"><title>HapiX Hub</title></head>
 <body style="font-family: system-ui; padding: 2rem; max-width: 600px;">
-<h1>HAPI Hub</h1>
-<p>This hub is running in relay mode. Please use the official web app:</p>
+<h1>HapiX Hub</h1>
+<p>This hub is running in relay mode. Connect using the configured Web client below. To serve the bundled HapiX interface, start the Hub with <code>--no-relay</code>.</p>
 <p><a href="${officialUrl}">${officialUrl}</a></p>
 <details>
 <summary>Why am I seeing this?</summary>

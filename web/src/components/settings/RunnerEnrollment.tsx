@@ -15,7 +15,7 @@ function installCommand(hubUrl: string, code?: string): string {
         'work=$(mktemp -d)',
         `trap 'rm -rf -- "$work"' EXIT`,
         'script="$work/install-hapi-runner.sh"',
-        'if command -v curl >/dev/null 2>&1; then status=$(curl -q -fsS --globoff --connect-timeout 15 --max-time 60 -w "%{http_code}" -o "$script" -- "$1/install-hapi-runner.sh"); test "$status" = 200; elif command -v wget >/dev/null 2>&1; then wget --no-config -q --max-redirect=0 --timeout=15 --tries=2 -O "$script" -- "$1/install-hapi-runner.sh"; else echo "Install curl or wget to download the HAPI installer." >&2; exit 1; fi',
+        'if command -v curl >/dev/null 2>&1; then status=$(curl -q -fsS --globoff --connect-timeout 15 --max-time 60 -w "%{http_code}" -o "$script" -- "$1/install-hapi-runner.sh"); test "$status" = 200; elif command -v wget >/dev/null 2>&1; then wget --no-config -q --max-redirect=0 --timeout=15 --tries=2 -O "$script" -- "$1/install-hapi-runner.sh"; else echo "Install curl or wget to download the HapiX installer." >&2; exit 1; fi',
         'bash "$script" "$@"',
     ].join('; ')
 
@@ -34,7 +34,7 @@ function windowsInstallCommand(hubUrl: string, code?: string): string {
         `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw 'Installer checksum mismatch. Refresh Devices and copy a new command.' }`,
         `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
         '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder',
-        "if ($LASTEXITCODE) { throw 'HAPI setup failed' }",
+        "if ($LASTEXITCODE) { throw 'HapiX setup failed' }",
         '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
     ]
     return `& { ${steps.join('; ')} }`

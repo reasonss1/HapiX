@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiClient, ApiError } from '@/api/client'
 import { AUTH_PROXY_REDIRECT_MESSAGE, openAuthProxySignIn } from '@/api/authProxy'
+import { AppBrand } from '@/components/AppBrand'
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
@@ -144,21 +145,21 @@ export function LoginPrompt(props: LoginPromptProps) {
     const redirected = displayError === AUTH_PROXY_REDIRECT_MESSAGE
     const hubOrigin = new URL(props.baseUrl || window.location.origin, window.location.href).origin
     const serverSummary = props.serverUrl ?? `${props.baseUrl} ${t('login.server.default')}`
-    const title = isReconnecting ? 'Reconnecting to hub' : isBindMode ? t('login.bind.title') : t('login.title')
+    const title = isReconnecting ? 'Reconnecting to hub' : t('login.bind.title')
     const subtitle = isReconnecting ? 'Your saved sign-in will be retried automatically.' : t('login.subtitle')
     const submitLabel = isBindMode ? t('login.bind.submit') : t('login.submit')
 
     return (
-        <div className="relative h-full flex items-center justify-center p-4">
+        <div className="relative flex h-full flex-col items-center overflow-y-auto px-4 pt-16 pb-5">
             {/* Language switcher */}
             <div className="absolute top-4 right-4">
                 <LanguageSwitcher />
             </div>
 
-            <div className="w-full max-w-sm space-y-6">
+            <div className="my-auto w-full max-w-sm space-y-6">
                 {/* Header */}
                 <div className="text-center space-y-2">
-                    <div className="text-2xl font-semibold">{title}</div>
+                    {isReconnecting || isBindMode ? <div className="text-2xl font-semibold">{title}</div> : <AppBrand />}
                     <div className="text-sm text-[var(--app-hint)]">
                         {subtitle}
                     </div>
@@ -242,7 +243,7 @@ export function LoginPrompt(props: LoginPromptProps) {
                 {/* Help links */}
                 {!isBindMode && (
                     <div className="flex items-center justify-between text-xs text-[var(--app-hint)]">
-                        <a href="https://hapi.run/docs" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--app-fg)]">
+                        <a href="https://github.com/reasonss1/HapiX#readme" target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--app-fg)]">
                             {t('login.help')}
                         </a>
                         {!isReconnecting && <Dialog open={isServerDialogOpen} onOpenChange={handleServerDialogOpenChange}>
@@ -302,11 +303,9 @@ export function LoginPrompt(props: LoginPromptProps) {
                 )}
             </div>
 
-            {/* Footer */}
-            <div className="absolute bottom-4 left-0 right-0 text-center text-xs text-[var(--app-hint)] space-y-1">
-                <div>{t('login.footer')} <span className="text-red-500">♥</span> {t('login.footer.for')}</div>
-                <div>{t('login.footer.copyright')} {new Date().getFullYear()} HAPI</div>
-            </div>
+            <footer className="mt-8 text-center text-xs text-[var(--app-hint)]">
+                HapiX · {__APP_VERSION__}
+            </footer>
         </div>
     )
 }

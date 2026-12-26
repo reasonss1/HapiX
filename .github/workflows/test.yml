@@ -2,7 +2,11 @@ name: Test
 
 on:
     push:
+        branches: [main]
     pull_request:
+
+permissions:
+    contents: read
 
 jobs:
     browser:
@@ -91,8 +95,7 @@ jobs:
             - run: bun run test:shared
             - run: bun run test:relay
 
-    # Keep the required check name used by auto-merge. A skipped check may
-    # count as passing, so run the gate even if a dependency did not succeed.
+    # Run the gate even if a dependency did not succeed.
     test:
         needs: [browser, unit-cli, unit-web, core, wrapper-parity]
         if: ${{ always() }}

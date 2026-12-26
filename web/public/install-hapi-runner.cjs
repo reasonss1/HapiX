@@ -281,7 +281,7 @@ function hubOrigin(value) {
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
     if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
         url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-        throw new Error('Use the HTTPS address of your HAPI Hub.')
+        throw new Error('Use the HTTPS address of your HapiX Hub.')
     }
     return url.origin
 }
@@ -304,7 +304,7 @@ async function readSettings(path) {
     } catch {
         // Keep malformed settings available for the user to fix.
     }
-    throw new Error(`Invalid HAPI settings file: ${path}`)
+    throw new Error(`Invalid HapiX settings file: ${path}`)
 }
 
 function namespaceForToken(token) {
@@ -318,11 +318,11 @@ function checkExistingHub(settings, hub, accessToken) {
     if ((configuredHub && String(configuredHub).replace(/\/+$/, '') !== hub) ||
         (accessToken && settings.cliApiToken && settings.cliApiToken !== accessToken &&
             (settings.listenHost || settings.listenPort || settings.publicUrl))) {
-        throw new Error('This HAPI profile is configured for another Hub. Use a separate HAPI_HOME to add this device.')
+        throw new Error('This HapiX profile is configured for another Hub. Use a separate HAPI_HOME to add this device.')
     }
     if (accessToken && settings.machineId && typeof settings.cliApiToken === 'string' &&
         namespaceForToken(settings.cliApiToken) !== namespaceForToken(accessToken)) {
-        throw new Error('This HAPI profile is registered to a different namespace. Use a separate HAPI_HOME to add this device.')
+        throw new Error('This HapiX profile is registered to a different namespace. Use a separate HAPI_HOME to add this device.')
     }
 }
 
@@ -363,7 +363,7 @@ async function exclusive(path, work) {
                 if (statError.code === 'ENOENT') continue
                 throw statError
             }
-            if (attempt === 50) throw new Error('HAPI settings are busy. Close the other setup process and try again.')
+            if (attempt === 50) throw new Error('HapiX settings are busy. Close the other setup process and try again.')
             await delay(100)
         }
     }
@@ -384,7 +384,7 @@ async function saveSettings(hapiHome, path, hub, accessToken) {
         const settings = await readSettings(path)
         checkExistingHub(settings, hub, accessToken)
         if (await runningRunner(hapiHome)) {
-            throw new Error('A HAPI runner started while setup was in progress. Check the device from the Hub before retrying.')
+            throw new Error('A HapiX runner started while setup was in progress. Check the device from the Hub before retrying.')
         }
         const temp = `${path}.${randomUUID()}.tmp`
         try {
@@ -423,7 +423,7 @@ function readAccessToken() {
         }
         input.setEncoding('utf8')
         input.setRawMode(true)
-        process.stderr.write('HAPI Hub access token (hidden): ')
+        process.stderr.write('HapiX Hub access token (hidden): ')
         input.on('data', onData)
         input.resume()
     })
@@ -457,19 +457,19 @@ async function authenticate(hub, code, ...savedTokens) {
         try {
             accessToken = (await request(hub, '/api/runner-enrollment/redeem', { code })).accessToken
         } catch {
-            throw new Error('Pairing code could not be used. Copy a new command from the HAPI Devices page and try again.')
+            throw new Error('Pairing code could not be used. Copy a new command from the HapiX Devices page and try again.')
         }
     } else {
         accessToken = await readAccessToken()
     }
-    if (typeof accessToken !== 'string' || !accessToken) throw new Error('No HAPI Hub access token was provided.')
+    if (typeof accessToken !== 'string' || !accessToken) throw new Error('No HapiX Hub access token was provided.')
     try {
         const { token: jwt } = await request(hub, '/api/auth', { accessToken })
         if (typeof jwt === 'string' && jwt) return { accessToken, jwt }
     } catch {
         // Never include credentials or server response bodies in error output.
     }
-    throw new Error('Could not sign in to the HAPI Hub. Check the Hub address and access token.')
+    throw new Error('Could not sign in to the HapiX Hub. Check the Hub address and access token.')
 }
 
 async function onlineMachine(hub, jwt, machineId, runnerPid) {
@@ -503,10 +503,10 @@ async function hubHealth(hub) {
     try {
         health = await request(hub, '/health')
     } catch {
-        throw new Error('Could not reach the HAPI Hub. Check the Hub address and your network connection.')
+        throw new Error('Could not reach the HapiX Hub. Check the Hub address and your network connection.')
     }
     if (typeof health.appVersion !== 'string' || !versionPattern.test(health.appVersion)) {
-        throw new Error('This Hub does not advertise a supported HAPI CLI version.')
+        throw new Error('This Hub does not advertise a supported HapiX CLI version.')
     }
     return health
 }
@@ -555,7 +555,7 @@ async function installCustomRunner(prefix, hub, jwt, build) {
     if (await matchesBuild(runner, build)) return runner
     await fs.mkdir(directory, { mode: 0o700, recursive: true })
 
-    console.log('Downloading the Hub’s custom HAPI Runner ' + build.version + '…')
+    console.log('Downloading the Hub’s custom HapiX Runner ' + build.version + '…')
     const download = await fetch(hub + customBuildPath + '/' + build.sha256, {
         headers: { Authorization: 'Bearer ' + jwt },
         redirect: 'error',
@@ -867,16 +867,16 @@ async function waitForCodexSource({ hub, jwt, accessToken, settingsPath }) {
         const device = Array.isArray(state?.devices) ? state.devices.find(item => item.id === machineId) : undefined
         if (state?.active && device?.online && device.supportsSync) {
             if (device.status === 'synced') {
-                console.log('Codex source synced. New HAPI Codex sessions can use it now.')
+                console.log('Codex source synced. New HapiX Codex sessions can use it now.')
                 return
             }
             if (device.status === 'failed') {
-                throw new Error('HAPI and Codex are installed. The device could not save the Codex source. Retry from Codex model sources on the Hub.')
+                throw new Error('HapiX and Codex are installed. The device could not save the Codex source. Retry from Codex model sources on the Hub.')
             }
         }
         await delay(1000)
     }
-    throw new Error('HAPI and Codex are installed, but the Codex source sync is still unconfirmed. Check the model sources page on the Hub.')
+    throw new Error('HapiX and Codex are installed, but the Codex source sync is still unconfirmed. Check the model sources page on the Hub.')
 }
 
 async function exposeRunnerCommand(prefix, hapiHome, env) {
@@ -900,9 +900,9 @@ async function exposeRunnerCommand(prefix, hapiHome, env) {
 
 async function main() {
     if (process.platform !== 'linux') throw new Error('One-click device enrollment supports Linux only.')
-    if (Number(process.versions.node.split('.')[0]) < 18) throw new Error('Run the shell installer from the HAPI Devices page to prepare Node.js.')
+    if (Number(process.versions.node.split('.')[0]) < 18) throw new Error('Run the shell installer from the HapiX Devices page to prepare Node.js.')
     const [url, code] = process.argv.slice(2)
-    if (!url) throw new Error('Provide the HAPI Hub URL. Copy the command from the HAPI Devices page.')
+    if (!url) throw new Error('Provide the HapiX Hub URL. Copy the command from the HapiX Devices page.')
     const hub = hubOrigin(url)
     const hapiHome = resolve(process.env.HAPI_HOME?.replace(/^~/, homedir()) || join(homedir(), '.hapi'))
     const env = { ...process.env, HAPI_HOME: hapiHome }
@@ -927,7 +927,7 @@ async function main() {
         }
         const running = await runningRunner(hapiHome)
         if (running?.startedWithApiUrl && running.startedWithApiUrl !== hub) {
-            throw new Error('A HAPI runner is already active for another Hub. Use a separate HAPI_HOME to add this device.')
+            throw new Error('A HapiX runner is already active for another Hub. Use a separate HAPI_HOME to add this device.')
         }
         const cached = await readSettings(authPath)
         const { accessToken, jwt } = await authenticate(hub, code, settings.cliApiToken, cached.hub === hub ? cached.accessToken : undefined)
@@ -945,7 +945,7 @@ async function main() {
 
         if (running) {
             const machine = await onlineMachine(hub, jwt, running.startedWithMachineId ?? settings.machineId, running.pid)
-            if (!machine) throw new Error('A HAPI Runner is already active in this profile. Check its Hub before retrying.')
+            if (!machine) throw new Error('A HapiX Runner is already active in this profile. Check its Hub before retrying.')
             const roots = machine.metadata?.workspaceRoots ?? []
             const resolvedRoots = await Promise.all(roots.map(root => fs.realpath(root).catch(() => root)))
             const existingIndex = resolvedRoots.indexOf(directory)
@@ -1018,7 +1018,7 @@ async function main() {
             upgraded = Boolean(runner && selected.activate)
         }
 
-        console.log('HAPI device connected. It is now online in the Devices page.')
+        console.log('HapiX device connected. It is now online in the Devices page.')
         console.log('Workspace directory: ' + directory)
         if (upgraded) console.log('Runner updated to the latest build available from this Hub.')
         await reportRunnerStartup(systemd, hapiHome, env)
@@ -1030,6 +1030,6 @@ async function main() {
 }
 
 main().catch((error) => {
-    console.error(`HAPI setup failed: ${error.message}`)
+    console.error(`HapiX setup failed: ${error.message}`)
     process.exitCode = 1
 })

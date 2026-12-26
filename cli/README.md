@@ -437,23 +437,13 @@ turn can still be large, so this is a turn limit rather than a byte limit.
 
 ## Releasing
 
-From the repository root, `bun run release-all <version>` updates the CLI package,
-shared app version, iOS `MARKETING_VERSION` (app and notification extension, all
-configurations), and Android's default `versionName`, then commits, tags `v<version>`,
-and pushes. It requires a clean working tree on `main`. Use `--dry-run` to preview
-without changing files. iOS `CURRENT_PROJECT_VERSION` remains managed separately; Android's
-`versionCode` is the git commit count, and its `-PhapiVersionName` override is preserved.
+Follow the [HapiX release guide](../docs/guide/internal-releases.md). The
+[internal release workflow](../.github/workflows/internal-release.yml) checks
+`internal-vMAJOR.MINOR.PATCH` tags and publishes a HapiX prerelease.
 
-The pushed tag triggers `.github/workflows/release.yml`, which builds all binaries,
-runs `bun run --cwd cli publish-npm`, and creates the GitHub Release. npm publishing
-uses [Trusted Publishing](https://docs.npmjs.com/trusted-publishers) (OIDC), so no npm
-token is involved; each `@twsxtd/hapi*` package must list `tiann/hapi` /
-`release.yml` as its trusted publisher on npmjs.com. The main npm package is
-published only once every platform version is visible in the public npm registry.
-The visibility check waits up to 30 minutes by default; set the repository Actions
-variable `NPM_PUBLISH_WAIT_TIMEOUT_SECONDS` to override it. If it times out, wait
-until the listed versions are visible and re-run the same workflow. Already
-published packages are skipped.
+The inherited `release-all` command pushes upstream-style `v*` tags and is
+unsuitable for HapiX releases. The [upstream publishing workflow](../.github/upstream/release.yml)
+is an inactive template.
 
 `setup-bun` reads the build version from the root `package.json`'s `packageManager`.
 Keep local release builds on that version too. Bun 1.4.0 produces invalid

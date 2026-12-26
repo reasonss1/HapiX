@@ -1,6 +1,8 @@
-# Contributing to HAPI
+# Contributing to HapiX
 
-Thank you for your interest in contributing to HAPI! We welcome bug fixes, feature suggestions, and thoughtful contributions from the community.
+HapiX is maintained at [reasonss1/HapiX](https://github.com/reasonss1/HapiX). Start a short-lived branch from `dev` and open your pull request against `dev`. Releases are promoted to `main`. The `upstream` branch tracks the last reviewed HAPI baseline.
+
+Preserve the `hapi` CLI, settings paths and API compatibility. When porting upstream changes, review the Web UI and workflows for promotions, third-party publishing and deployment changes. Run `bun run test:web -- src/lib/noUpstreamPromotions.test.ts` after integration.
 
 ## Code of Conduct
 
@@ -45,7 +47,7 @@ Bug reports are always welcome! When reporting a bug, please include:
 
 ## Feature Requests
 
-Have an idea to improve HAPI? Open an issue with:
+Have an idea to improve HapiX? Open an issue with:
 
 - A clear description of the feature
 - The problem it solves

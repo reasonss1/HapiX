@@ -5,7 +5,6 @@ independent from the web app; shares the
 [client contract](../docs/api/client-contract/index.md) and the web-generated
 golden fixtures (`shared/fixtures/`).
 
-End users: install HAPI from [Google Play](https://play.google.com/store/apps/details?id=run.hapi.companion).
 This README covers development builds.
 
 - **applicationId**: `run.hapi.companion` · **minSdk** 26 · **target/compileSdk** 36
@@ -247,16 +246,14 @@ tapping opens the session against the active hub.
 See [native companion contract](../docs/api/native-companion-contract.md)
 for wire details and [relay deployment](../relay/README.md) for maintainer setup.
 
-### Official APK/AAB builds
+### Upstream APK/AAB build reference
 
-The [Android Official Build workflow](../.github/workflows/android-release.yml)
-is manually dispatched on `main`.
-It tests and uploads signed APK/AAB workflow artifacts. It does not publish to
-Google Play itself; the maintainer uploads the AAB to the Play Console.
-Provide the desired `version_name`; `versionCode` is the git commit count of the
-dispatched commit (artifact `hapi-android-<versionCode>`).
+HapiX runs [debug builds and tests](../.github/workflows/android.yml).
+The [upstream signing workflow](../.github/upstream/android-release.yml) is an
+inactive template. It uses `version_name` for the requested version and the git
+commit count for `versionCode`.
 
-Repository configuration, set once by the maintainer:
+The upstream template references these settings:
 
 | Setting | Value |
 |---|---|

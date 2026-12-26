@@ -1,6 +1,6 @@
 # HAPI brand assets
 
-Canonical HAPI icon source used by the web, documentation, website, Android,
+Canonical HAPI icon source used by the documentation, website, Android,
 and iOS applications.
 
 ## Design decisions
@@ -50,8 +50,11 @@ and iOS applications.
 ```
 
 The script renders into a temporary directory, then updates only the files used
-by `web/`, `docs/`, `website/`, `android/`, and `ios/`. Generated intermediates
+by `docs/`, `website/`, `android/`, and `ios/`. Generated intermediates
 are deliberately not stored in the repository.
+
+The HapiX Web and PWA icons use [their own master](../../web/public/icon.svg).
+This export leaves `web/public/` untouched.
 
 Android adaptive, themed, and notification icons remain native VectorDrawable
 resources under `android/app/src/main/res/`; keep them aligned with

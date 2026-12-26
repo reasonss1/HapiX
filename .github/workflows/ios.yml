@@ -1,18 +1,11 @@
 name: ios
 
+# Requires the custom xcode-27 runner label.
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'ios/**'
-            - 'shared/fixtures/**'
-            - '.github/workflows/ios.yml'
-    pull_request:
-        paths:
-            - 'ios/**'
-            - 'shared/fixtures/**'
-            - '.github/workflows/ios.yml'
+    workflow_dispatch:
+
+permissions:
+    contents: read
 
 concurrency:
     group: ios-${{ github.ref }}

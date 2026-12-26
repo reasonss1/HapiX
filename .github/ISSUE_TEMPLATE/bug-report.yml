@@ -6,19 +6,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for submitting a bug report! It helps make HAPI better for everyone.
+        Please report reproducible HapiX issues here. Check [existing issues](https://github.com/reasonss1/HapiX/issues) first.
 
-        If you need help or support using HAPI, and are not reporting a bug, please post on [HAPI/discussions](https://github.com/tiann/hapi/discussions), where you can ask questions or engage with others on ideas for how to improve HAPI.
-
-        You are already an engineer who uses coding agents; you should know how to describe issues clearly. Issues that lack a clear description will be closed.
-
-        Please try to include as much information as possible.
+        This is a public repository. Remove access tokens, pairing codes, session IDs, private URLs and personal data before sharing logs or screenshots.
 
   - type: input
     id: version
     attributes:
-      label: What version of HAPI is running?
-      description: Copy the output of `hapi --version`
+      label: Which HapiX version is running?
+      description: Include the output of `hapi --version` and the release tag or source commit if available.
     validations:
       required: true
   - type: input
@@ -32,14 +28,14 @@ body:
     id: actual
     attributes:
       label: What issue are you seeing?
-      description: Please include the full error messages and prompts with PII redacted. If possible, please provide text instead of a screenshot. 
+      description: Include relevant redacted error messages as text where possible.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: What steps can reproduce the bug?
-      description: Explain the bug and provide a code snippet that can reproduce it. Please include session id, token limit usage, context window usage if applicable.
+      description: Share a minimal example and the steps needed to reproduce the problem.
     validations:
       required: true
   - type: textarea

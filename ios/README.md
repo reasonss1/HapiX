@@ -4,7 +4,6 @@ Native SwiftUI/UIKit client for HAPI, independent of `web/` at the code level.
 It shares the [client protocol](../docs/api/client-contract/index.md) and
 web-generated golden fixtures in `shared/fixtures/`.
 
-End users: install HAPI from the [App Store](https://apps.apple.com/app/id6805699104).
 This README covers development builds.
 
 ## Current capabilities
@@ -79,9 +78,9 @@ xcodebuild build -project ios/Hapi.xcodeproj -scheme Hapi \
 swift test --package-path ios/Packages/HapiKit
 ```
 
-CI runs package tests, the simulator build, and app-hosted transcript tests
-on the `xcode-27` runner image via `.github/workflows/ios.yml` (triggered by
-changes under `ios/**` and `shared/fixtures/**`).
+The [iOS workflow](../.github/workflows/ios.yml) requires a runner with the
+`xcode-27` label. Once available, manually dispatch the workflow for package
+tests, simulator and Catalyst builds, and app-hosted tests.
 
 ### Linux verification (no Mac needed)
 

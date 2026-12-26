@@ -16,7 +16,7 @@ async function setup() {
     }
     const request = await parseCeremonyRequest(fragment)
     hubLabel.textContent = request.hub
-    title.textContent = request.operation === 'register' ? 'Add a HAPI passkey' : 'Sign in to HAPI'
+    title.textContent = request.operation === 'register' ? 'Add a HapiX passkey' : 'Sign in to HapiX'
     status.textContent = 'Continue only if this is the Hub you intended to use.'
     proceed.disabled = false
     cancel.disabled = false

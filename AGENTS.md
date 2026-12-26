@@ -1,7 +1,13 @@
 # AGENTS.md
 
-HAPI is a local-first platform for running coding agents with remote control via web/phone.
+HapiX is an independently maintained distribution of HAPI, a local-first platform for running coding agents with remote control via web/phone.
 CLI wraps agents → hub (Socket.IO) → web/native clients (REST + SSE).
+
+## HapiX development
+
+- The publishing remote is `origin` at `https://github.com/reasonss1/HapiX.git`. Use `main` for the deployed line and `dev` for integration. The old `reasonss1/hapi` fork is historical.
+- The `upstream` branch records the last reviewed HAPI baseline. Fetch from `tiann/hapi` through a read-only remote. Review changes on a temporary branch before integrating them through `dev`. Keep upstream release workflows, promotions and sponsorship links out of the distribution.
+- Use HapiX for user-facing branding. Keep the `hapi` command, `~/.hapi`, `HAPI_*` settings, service names, storage keys, API contracts and upstream license notices compatible. Web icons are maintained in `web/public`.
 
 ## Task boundaries
 
@@ -11,7 +17,7 @@ CLI wraps agents → hub (Socket.IO) → web/native clients (REST + SSE).
 - Preserve existing user/agent changes. Editing or generating files does not imply permission to commit, push, or release.
 - Keep communication concise and clear; report results, checks performed, and remaining limitations.
 - Keep the custom Hub UI free of upstream advertising, sponsorship requests and native app promotions after every upstream merge. Preserve PWA installation, device pairing, Runner downloads, updates, help and license notices. Run `bun run test:web -- src/lib/noUpstreamPromotions.test.ts` after merging.
-- Every HAPI release, including a Hub-only fix, static installer hotfix, or Runner-only fix, must increment the numeric HAPI version before building for deployment. Commit the version and code together, use one immutable tag per version, and build Hub and Runner artifacts for that release from the same commit. Verify the version on each target after activation. See [internal releases](docs/guide/internal-releases.md) for the checks.
+- Every HapiX release, including a Hub-only fix, static installer hotfix, or Runner-only fix, must increment the numeric HAPI version before building for deployment. Commit the version and code together, use one immutable tag per version, and build Hub and Runner artifacts for that release from the same commit. Verify the version on each target after activation. See [internal releases](docs/guide/internal-releases.md) for the checks.
 - For an authorized release to the local Linux Hub, use a fresh private staging directory under `~/work` and run `bun run release:local "$stage"` from the tagged checkout in place of calling the stage's `activate.py` directly. This runs activation and automatically removes verified duplicate build outputs after successful live checks. Keep the release, rollback files, backups, logs and manifest. On cleanup failure, investigate and retry with `--cleanup-only` as described in [internal releases](docs/guide/internal-releases.md#local-hub-activation-and-cleanup). Never rerun activation to retry cleanup.
 
 ## Find context when needed

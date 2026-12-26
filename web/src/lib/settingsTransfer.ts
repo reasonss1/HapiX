@@ -96,7 +96,7 @@ export function importSettings(text: string, storage: Storage = localStorage): n
         || file.format !== FORMAT || file.version !== 1
         || typeof file.settings !== 'object' || file.settings === null || Array.isArray(file.settings)
     ) {
-        throw new Error('Not a HAPI settings file')
+        throw new Error('Not a HapiX settings file')
     }
     const settings = file.settings
     let applied = 0

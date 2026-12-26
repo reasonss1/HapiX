@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION } from '@hapi/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import { downloadBlob } from '@/lib/file-download'
 import { exportSettings, importSettings } from '@/lib/settingsTransfer'
+import { AppBrand } from '@/components/AppBrand'
 import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
 
 const buttonClassName = 'cursor-pointer rounded-lg bg-[var(--app-button)] px-3 py-2 text-sm font-medium text-[var(--app-button-text)]'
@@ -33,6 +34,7 @@ export default function SettingsAboutPage() {
 
     return (
         <SettingsPageContent description={t('settings.about.description')}>
+            <AppBrand compact />
             <SettingsSection>
                 <SettingsRow label={t('settings.about.appVersion')} trailing={<span className="text-[var(--app-hint)]">{__APP_VERSION__}</span>} />
                 <SettingsRow label={t('settings.about.protocolVersion')} trailing={<span className="text-[var(--app-hint)]">{PROTOCOL_VERSION}</span>} />
@@ -52,6 +54,13 @@ export default function SettingsAboutPage() {
                     {importError ? <div role="alert" className="mt-0.5 text-xs text-red-600 dark:text-red-400">{t('settings.about.backup.importError')}</div> : null}
                 </SettingsRow>
             </SettingsSection>
+            <footer className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--app-hint)]">
+                <span>{t('login.footer.copyright')} {new Date().getFullYear()} HAPI</span>
+                <span aria-hidden="true">·</span>
+                <a href="https://github.com/reasonss1/HapiX/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" className="underline">
+                    AGPL-3.0-only
+                </a>
+            </footer>
         </SettingsPageContent>
     )
 }

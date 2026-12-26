@@ -110,16 +110,7 @@ EOF
 # the layered AppIcon.icon package copied below instead.
 render_rgb "$SVG/hapi-small.svg" 1024 "$OUT/native/ios/AppIcon.png"
 
-# Web application.
-copy_asset "$OUT/web/favicon.ico" "$REPO_ROOT/web/public/favicon.ico"
-copy_asset "$SVG/hapi-small.svg" "$REPO_ROOT/web/public/icon.svg"
-copy_asset "$SVG/hapi-monochrome.svg" "$REPO_ROOT/web/public/mask-icon.svg"
-copy_asset "$OUT/web/hapi-pwa-180x180.png" "$REPO_ROOT/web/public/apple-touch-icon-180x180.png"
-copy_asset "$OUT/web/hapi-pwa-64x64.png" "$REPO_ROOT/web/public/pwa-64x64.png"
-copy_asset "$OUT/web/hapi-pwa-192x192.png" "$REPO_ROOT/web/public/pwa-192x192.png"
-copy_asset "$OUT/web/hapi-pwa-512x512.png" "$REPO_ROOT/web/public/pwa-512x512.png"
-copy_asset "$OUT/web/hapi-maskable-192x192.png" "$REPO_ROOT/web/public/pwa-maskable-192x192.png"
-copy_asset "$OUT/web/hapi-maskable-512x512.png" "$REPO_ROOT/web/public/pwa-maskable-512x512.png"
+# The HapiX Web/PWA icons in web/public use their own master.
 
 # Documentation and marketing website.
 copy_asset "$OUT/web/favicon.ico" "$REPO_ROOT/docs/public/favicon.ico"

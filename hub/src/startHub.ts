@@ -110,7 +110,7 @@ export interface StartHubOptions {
 }
 
 export async function startHub(options: StartHubOptions = {}): Promise<HubInstance> {
-    console.log('HAPI Hub starting...')
+    console.log('HapiX Hub starting...')
 
     let syncEngine: SyncEngine | null = null
     let happyBot: HappyBot | null = null
@@ -377,7 +377,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
             })
             const companionDeeplink = `hapicompanion://bind?${companionParams.toString()}`
             console.log('')
-            console.log('Or pair the HAPI companion app (iOS / Android / Wear OS):')
+            console.log('Companion pairing code:')
             console.log(`  ${companionDeeplink}`)
             try {
                 const companionQrString = await QRCode.toString(companionDeeplink, {
@@ -396,7 +396,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
         void announceTunnelAccess()
     }
     console.log('')
-    console.log('HAPI Hub is ready!')
+    console.log('HapiX Hub is ready!')
 
     return {
         stop: async () => {

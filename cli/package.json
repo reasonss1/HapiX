@@ -1,15 +1,15 @@
 {
   "name": "@twsxtd/hapi",
-  "version": "0.37.9",
-  "description": "App for agentic coding - access coding agent anywhere",
+  "version": "0.37.10",
+  "description": "HapiX CLI, Hub and Runner for self-hosted coding sessions",
   "author": "Kirill Dubovitskiy & weishu",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "homepage": "https://github.com/tiann/hapi",
-  "bugs": "https://github.com/tiann/hapi/issues",
+  "homepage": "https://github.com/reasonss1/HapiX",
+  "bugs": "https://github.com/reasonss1/HapiX/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tiann/hapi.git",
+    "url": "git+https://github.com/reasonss1/HapiX.git",
     "directory": "cli"
   },
   "bin": {

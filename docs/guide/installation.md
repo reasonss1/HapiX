@@ -1,12 +1,12 @@
 ---
-description: "Install the HAPI CLI (Homebrew, npm, npx, binary or source), start the hub, choose a remote access option, and connect the web or native apps."
+description: "Build HapiX from source, start a Hub and install matching Runner builds from the Devices page."
 ---
 
-# Installation
+# HapiX installation
 
-Install the HAPI CLI and set up the hub. To install the paid phone apps and
-pair them, see [Native apps (iOS / Android)](./native-apps.md); for the free
-browser client, see [PWA](./pwa.md).
+For a new Hub, [build HapiX from source](#build-hapix-from-source) or use a [published HapiX build](./internal-releases.md) when available. HapiX keeps the `hapi` command and the `~/.hapi` directory. The upstream npm and Homebrew packages install the original HAPI release.
+
+For an existing Hub, [install its Runner](#install-a-runner-from-the-hub) or open the Hub in a browser and follow the [PWA guide](./pwa.md).
 
 ## Prerequisites
 
@@ -18,7 +18,7 @@ the command and install steps for each agent.
 
 ## Architecture
 
-HAPI uses these runtime roles:
+HapiX uses these runtime roles:
 
 | Component | Role | Required |
 |-----------|------|----------|
@@ -77,83 +77,18 @@ powershell.exe -NoProfile -File $runner -Action Diagnose
 powershell.exe -NoProfile -File $runner -Action Resume -ThreadId 01234567-89ab-4cde-8012-3456789abcde
 ```
 
-## Install the CLI
+## Build HapiX from source
+
+Use Bun 1.4.4 and Git. Run these commands in a clean working directory.
 
 ```bash
-npm install -g @twsxtd/hapi --registry=https://registry.npmjs.org
+git clone https://github.com/reasonss1/HapiX.git
+cd HapiX
+bun install --frozen-lockfile
+bun run build:single-exe
 ```
 
-> Recommendation: use the official npm registry for global install. Some mirrors may not sync platform packages in time.
-
-Or with Homebrew:
-
-```bash
-brew install tiann/tap/hapi
-```
-
-### Upgrades that still run an older version
-
-The `@twsxtd/hapi` package is a launcher. Its platform binary (for example,
-`@twsxtd/hapi-darwin-arm64`) is an optional dependency pinned to the same version.
-If a mirror has the new launcher but not the matching platform package, the
-package manager can finish upgrading the launcher while skipping the binary.
-A previous binary may remain installed. Older launchers can silently run it;
-launchers with version validation instead report a version mismatch.
-
-Retry against the official registry using your existing package manager. For Bun:
-
-```bash
-bun remove -g @twsxtd/hapi && bun add -g @twsxtd/hapi@latest --registry=https://registry.npmjs.org
-hapi --version
-```
-
-Removing the launcher first clears its dependency resolution; `--force` alone
-can leave a previously skipped platform package out of Bun's lockfile. This does
-not remove your HAPI settings or sessions. To stay on a specific release, replace
-`latest` with that version. For npm, use
-`npm install -g @twsxtd/hapi@latest --registry=https://registry.npmjs.org`.
-If the command still reports an old version, check for another HAPI installation
-earlier on `PATH`. Restart an already-running hub or runner after upgrading;
-installing a new binary does not replace running processes.
-
-## Other install options
-
-<details>
-<summary>npx (no install)</summary>
-
-```bash
-npx @twsxtd/hapi
-```
-</details>
-
-<details>
-<summary>Prebuilt binary</summary>
-
-Download the latest release from [GitHub Releases](https://github.com/tiann/hapi/releases).
-
-```bash
-xattr -d com.apple.quarantine ./hapi
-chmod +x ./hapi
-sudo mv ./hapi /usr/local/bin/
-```
-</details>
-
-<details>
-<summary>Build from source</summary>
-
-Requires Bun 1.4.4.
-
-```bash
-git clone https://github.com/tiann/hapi.git
-cd hapi
-bun install
-bun build:single-exe
-
-./cli/dist-exe/<target>/hapi
-```
-
-`<target>` is the Bun build target (e.g., `bun-linux-x64`, `bun-darwin-arm64`); it defaults to the host platform and architecture.
-</details>
+The executable is `cli/dist-exe/<target>/hapi` (or `hapi.exe` on Windows). Use its full path or put it on your PATH before running the commands below. Check `hapi --version` to confirm which installation is active.
 
 ## Hub setup
 
@@ -162,13 +97,13 @@ The hub can be deployed on:
 - **Local desktop** (default) - Run on your development machine
 - **Remote host** - Deploy the hub on a VPS, cloud host, or any machine with network access
 
-### Default: Public Relay (recommended)
+### Optional public relay
 
 ```bash
 hapi hub --relay
 ```
 
-The terminal displays a URL and QR code. Scan to access from anywhere.
+Relay mode uses a separate Web client. The default relay client is upstream HAPI and lacks the HapiX customizations. To use the bundled HapiX interface, start with `--no-relay` and use your own HTTPS endpoint for remote access.
 
 `hapi server` remains supported as an alias.
 
@@ -199,7 +134,7 @@ there yet, so later runs keep them; edit `settings.json` to change a saved
 value. Binding to `0.0.0.0` exposes the hub to your network; restrict access
 with a firewall.
 
-On first run, HAPI:
+On first run, HapiX performs these steps.
 
 1. Creates `~/.hapi/`
 2. Generates a secure access token

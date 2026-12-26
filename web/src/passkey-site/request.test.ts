@@ -37,7 +37,7 @@ describe('static passkey bridge', () => {
             }
         }
         const result = await parseCeremonyRequest(fragment(input))
-        expect(result.options).toMatchObject({ rp: { id: PASSKEY_RP_ID, name: 'HAPI' }, attestation: 'none' })
+        expect(result.options).toMatchObject({ rp: { id: PASSKEY_RP_ID, name: 'HapiX' }, attestation: 'none' })
         await expect(parseCeremonyRequest(fragment({ ...input, options: { ...input.options, user: { ...input.options.user, id: 'YQ' } } }))).rejects.toThrow()
     })
     it('rejects malformed or oversized input and non-HTTPS Hub identities', async () => {
