@@ -857,10 +857,11 @@ async function installCodex(selected, env) {
 
 // Match the Runner's managedSource.ts binding. A previous Hub receipt can
 // outlive settings.json, or belong to a different local profile.
-function hasLocalCodexSource(settings, hub, machineId, active) {
+function hasLocalCodexSource(settings, hub, machineId, active, accessToken) {
     const entry = settings.codexModelSource
-    if (!machineId || settings.machineId !== machineId || !settings.cliApiToken || !entry) return false
-    const scope = createHash('sha256').update(JSON.stringify([hub, settings.cliApiToken, machineId])).digest('hex')
+    if (!machineId || settings.machineId !== machineId || !entry) return false
+    const token = settings.cliApiToken || accessToken
+    const scope = createHash('sha256').update(JSON.stringify([hub, token, machineId])).digest('hex')
     const source = entry.config?.source
     return entry.scope === scope && entry.config?.version === active.version && source?.id === active.sourceId
         && typeof source?.apiKey === 'string' && source.apiKey.trim().length > 0
@@ -885,7 +886,7 @@ async function waitForCodexSource({ hub, jwt, accessToken, settingsPath }) {
             throw new Error('Runner connected but does not support Codex source sync. Update the Runner from Devices.')
         }
         if (state?.active && device?.online && device.supportsSync && ['synced', 'failed'].includes(device.status)) {
-            if (device.status === 'synced' && hasLocalCodexSource(await readSettings(settingsPath), hub, machineId, state.active)) {
+            if (device.status === 'synced' && hasLocalCodexSource(await readSettings(settingsPath), hub, machineId, state.active, accessToken)) {
                 console.log('Codex source synced. API key saved for new HapiX Codex sessions. Start a new session to use it.')
                 return
             }
@@ -982,6 +983,11 @@ async function main() {
                 if (connected) {
                     console.log('This workspace directory is already connected: ' + directory)
                     console.log('Update this Runner through its existing service or start command.')
+                    // An externally managed Runner can accept a source without
+                    // being stopped, replaced or registered a second time.
+                    if (namespaceForToken(accessToken) === 'default' && (await hubHealth(hub)).capabilities?.codexEnrollment) {
+                        await waitForCodexSource(context)
+                    }
                     return
                 }
                 throw new Error('This Runner is supervised or cannot be restarted safely. Update it through its existing service or start command and add --workspace-root ' + JSON.stringify(directory) + ', preserving the other workspace roots.')

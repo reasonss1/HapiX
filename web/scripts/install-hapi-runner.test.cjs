@@ -202,10 +202,7 @@ test('a device with no active source stays enrolled, and failed writes report ho
     assert.deepEqual(calls.filter(([type]) => type === 'retry'), [['retry', 'POST', 'Bearer jwt', '{}']])
 })
 
-test('a stale receipt retries this device once and verifies the key on disk before success', async t => {
-    const active = { sourceId: 'source', version: 3 }
-    const synced = { active, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'synced' }] }
-    const { api, home, calls, output, sandbox } = await setup(t, { sourceStatus: [synced, synced] })
+function saveSourceOnRetry({ sandbox, home }, active) {
     const settingsPath = join(home, 'settings.json')
     const getResponse = sandbox.fetch
     sandbox.fetch = async (url, options) => {
@@ -215,7 +212,15 @@ test('a stale receipt retries this device once and verifies the key on disk befo
         }
         return getResponse(url, options)
     }
-    await api.waitForCodexSource({ hub, jwt: 'jwt', accessToken: 'saved-token', settingsPath })
+}
+
+test('a failed receipt retries this device once and verifies the key on disk before success', async t => {
+    const active = { sourceId: 'source', version: 3 }
+    const device = { id: 'machine', online: true, supportsSync: true }
+    const h = await setup(t, { sourceStatus: ['failed', 'pending', 'synced'].map(status => ({ active, devices: [{ ...device, status }] })) })
+    saveSourceOnRetry(h, active)
+    const { api, home, calls, output } = h
+    await api.waitForCodexSource({ hub, jwt: 'jwt', accessToken: 'saved-token', settingsPath: join(home, 'settings.json') })
     assert.deepEqual(calls.filter(([type]) => type === 'retry'), [['retry', 'POST', 'Bearer jwt', '{}']])
     assert(output.some(message => message.startsWith('Codex source synced.')))
     assert(!output.join(' ').includes('fixture-private-key'))
@@ -398,6 +403,19 @@ test('another Hub is rejected before authentication, installation or stop', asyn
     await fs.writeFile(join(h.home, 'settings.json'), JSON.stringify({ apiUrl: 'https://other.example.test' }))
     await assert.rejects(h.api.main(), /another Hub/)
     assert.equal(h.calls.length, 0)
+})
+
+test('an already connected external Runner still repairs a missing source without restarting', async t => {
+    const active = { sourceId: 'example', version: 1 }
+    const synced = { active, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'synced' }] }
+    const h = await setup(t, { codexEnrollment: true, sourceStatus: [synced, synced] })
+    h.sandbox.roots.push(h.cwd)
+    vm.runInContext('restartableExecutable = async () => null', h.sandbox)
+    saveSourceOnRetry(h, active)
+    await h.api.main()
+    assert.deepEqual(h.calls.filter(([type]) => type === 'retry'), [['retry', 'POST', 'Bearer jwt', '{}']])
+    assert(h.output.some(message => message.startsWith('Codex source synced.')))
+    assert(!h.calls.some(([type]) => ['run', 'install', 'stop', 'start'].includes(type)))
 })
 
 test('unmanaged Runner fails without installing or stopping it', async t => {
