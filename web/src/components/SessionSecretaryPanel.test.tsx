@@ -90,6 +90,61 @@ describe('SessionSecretaryPanel', () => {
         expect(onKeyDown).not.toHaveBeenCalled()
     })
 
+    it('acknowledges every question even when the live answer is identical, and resets per session', () => {
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const view = (id: string) => (
+            <I18nProvider>
+                <SessionSecretaryPanel session={{ ...session, id }} blocks={blocks} messages={[]} isLive onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        const { rerender } = render(view('first'))
+        const input = screen.getByRole('textbox')
+        const send = screen.getByRole('button', { name: '问问会话秘书' })
+        for (const [i, text] of ['现在完成了吗', '跑完了吗', '跑完了吗', '我需要知道他进行到哪一步'].entries()) {
+            fireEvent.change(input, { target: { value: text } })
+            fireEvent.click(send)
+            expect(input).toHaveValue('')
+            expect(screen.getByText(text)).toBeVisible()
+            expect(screen.getByText(`#${i + 1}`)).toBeVisible()
+            expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+            expect(screen.getByRole('status')).not.toHaveTextContent('我可以查进度')
+        }
+        const shortcut = screen.getByRole('button', { name: '进度如何？' })
+        fireEvent.click(shortcut)
+        fireEvent.click(shortcut)
+        expect(screen.getByText('#6')).toBeVisible()
+        expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+        rerender(view('second'))
+        expect(screen.queryByRole('status')).toBeNull()
+        expect(screen.queryByText('#6')).toBeNull()
+    })
+
+    it('handles native form submission and gives a live status for unrecognized questions', () => {
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const parentSubmit = vi.fn()
+        render(
+            <I18nProvider>
+                <div onSubmit={parentSubmit}>
+                    <SessionSecretaryPanel session={session} blocks={blocks} messages={[]} isLive onClose={vi.fn()} />
+                </div>
+            </I18nProvider>
+        )
+        const input = screen.getByRole<HTMLInputElement>('textbox')
+        fireEvent.change(input, { target: { value: '你好' } })
+        fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+        expect(screen.queryByRole('status')).toBeNull()
+        fireEvent.submit(input.form!)
+        expect(screen.getByText('你好')).toBeVisible()
+        expect(screen.getByRole('status')).toHaveTextContent('我可以查进度')
+        expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+        fireEvent.change(input, { target: { value: '天气如何' } })
+        fireEvent.submit(input.form!)
+        expect(screen.getByText('天气如何')).toBeVisible()
+        expect(screen.getByText('#2')).toBeVisible()
+        expect(input).toHaveValue('')
+        expect(parentSubmit).not.toHaveBeenCalled()
+    })
+
     it('explains a reported model error without exposing the raw log or retaining recovered errors', () => {
         const view = (recovered: boolean) => (
             <I18nProvider>

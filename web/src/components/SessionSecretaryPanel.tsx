@@ -28,13 +28,13 @@ type SessionSecretaryPanelProps = {
 const questions = ['progress', 'wait', 'action', 'delivery'] as const
 type Question = typeof questions[number] | 'unsupported'
 
-// Deliberately narrow. Never forward an unrecognized question to the main session.
+// Only answer from the local snapshot. Never forward a question to the main session.
 function identifyQuestion(text: string): Question {
-    if (/要我|我需要|我应该|我该|我能做|插手|介入|干预|审批|授权|待处理|需要处理|等我|need me|need.*(input|help)|should i|do i|approval|action|нуж|подтверд|от меня|対応|承認|必要/iu.test(text)) return 'action'
-    if (/回复|不理|不回|没回|没理|不说话|回我|reply|replied|ответ|返信|返事/iu.test(text)) return 'wait'
-    if (/收到|送达|排队|看到.*(消息|要求)|消息.*(到|看)|发出去|已读|deliver|receiv|queue|did .* (get|see)|достав|получ|очеред|届|配信|送信/iu.test(text)) return 'delivery'
-    if (/没动|没反应|没什么动静|响应|回应|卡|等多久|这么久|慢|延迟|停[滞了]|delay|wait|slow|stuck|задерж|завис|遅|止ま/iu.test(text)) return 'wait'
-    if (/进度|进展|情况|状态|在[做干忙]|做了什么|工作到|到哪|多久|活动|任务|progress|status|doing|how (far|long)|прогресс|ход|статус|делает|進捗|状態|状況/iu.test(text)) return 'progress'
+    if (/要我|用我|我需要(?!知道|了解|看)|我来|我应该|我该|我能做|插手|介入|干预|帮忙|待确认|批准|审批|授权|待处理|需要处理|等我|need me|need.*(input|help)|should i|do i|approval|action|нуж|подтверд|от меня|対応|承認|必要/iu.test(text)) return 'action'
+    if (/回复|不理|不回|没回|没理|不说话|回我|没信|reply|replied|respond|ответ|返信|返事/iu.test(text)) return 'wait'
+    if (/收到|送达|排队|看到.*(消息|要求)|消息.*(到|看)|发出去|发成功|已读|deliver|receiv|queue|did .* (get|see)|достав|получ|очеред|届|配信|送信/iu.test(text)) return 'delivery'
+    if (/没动|没反应|没什么动静|响应|回应|卡|等多久|这么久|慢|延迟|停[滞了]|出错|报错|失败|异常|delay|wait|slow|stuck|error|fail|задерж|завис|遅|止ま/iu.test(text)) return 'wait'
+    if (/进度|进展|情况|状态|在[做干忙跑]|[做干忙]了?(啥|什么)|干嘛|工作到|到哪|多久|活动|任务|怎么样|咋样|[几哪下]一?步|还[差剩]|完成|结束|[做跑干弄]完|好[了没]|progress|status|doing|how (far|long)|done|finish|next step|прогресс|ход|статус|делает|進捗|状態|状況/iu.test(text)) return 'progress'
     return 'unsupported'
 }
 
@@ -47,44 +47,68 @@ function relativeAge(at: number | null, now: number, formatter: Intl.RelativeTim
     return formatter.format(-Math.floor(seconds / 86400), 'day')
 }
 
+type Exchange = { id: number, text: string, question: Question }
+
 function QuickQuestions({ answers }: { answers: Record<Question, string> }) {
     const { t, locale } = useTranslation()
-    const [selected, setSelected] = useState<Question | null>(null)
+    const [exchange, setExchange] = useState<Exchange | null>(null)
     const [query, setQuery] = useState('')
-    function ask() {
-        if (!query.trim()) return
-        setSelected(identifyQuestion(query.trim()))
+
+    // Each submission gets a fresh, visible receipt, even when its answer is unchanged.
+    // Keep the question, not a snapshot of the answer, so delivery and approvals stay live.
+    function ask(text: string, question: Question) {
+        setExchange(previous => ({ id: (previous?.id ?? 0) + 1, text, question }))
+    }
+
+    function submitQuery() {
+        const text = query.trim()
+        if (!text) return
+        ask(text, identifyQuestion(text))
         setQuery('')
     }
 
     return (
-        <div className="@container max-h-[60%] shrink-0 space-y-2 overflow-y-auto overscroll-contain border-t border-[var(--app-border)] p-3">
-            {selected && (
-                <p role="status" className="max-h-28 overflow-y-auto rounded-xl bg-[var(--app-subtle-bg)] px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                    {answers[selected]}
-                </p>
-            )}
-            <div className={`grid grid-cols-2 gap-1.5 ${locale === 'zh-CN' ? '@min-[19rem]:grid-cols-4' : ''}`}>
+        <div className="@container flex min-h-0 flex-col gap-2 border-t border-[var(--app-border)] p-3 [@container(height<17rem)]:py-1">
+            <div className={`grid shrink-0 grid-cols-2 gap-1.5 [@container(height<20rem)]:flex [@container(height<20rem)]:overflow-x-auto ${locale === 'zh-CN' ? '@min-[19rem]:grid-cols-4' : ''}`}>
                 {questions.map((key) => (
                     <Button
                         key={key}
                         type="button"
-                        variant={key === selected ? 'default' : 'outline'}
+                        variant={key === exchange?.question ? 'default' : 'outline'}
                         size="sm"
-                        className="h-auto min-h-8 whitespace-normal rounded-full px-1 py-1 text-xs"
-                        aria-pressed={key === selected}
-                        onClick={() => setSelected(key === selected ? null : key)}
+                        className="h-auto min-h-8 whitespace-normal rounded-full px-1 py-1 text-xs [@container(height<20rem)]:shrink-0"
+                        aria-pressed={key === exchange?.question}
+                        onClick={() => ask(t(`session.secretary.question.${key}`), key)}
                     >
                         {t(`session.secretary.question.${key}`)}
                     </Button>
                 ))}
             </div>
-            <div className="flex items-center gap-1 rounded-xl border border-[var(--app-border)] py-1 pl-3 pr-1 focus-within:border-[var(--app-link)]">
+            {exchange && (
+                <div key={exchange.id} className="min-h-0 max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-[var(--app-subtle-bg)] px-3 py-2">
+                    <div className="mb-1 flex items-center gap-2 text-xs text-[var(--app-hint)]">
+                        <span className="shrink-0 tabular-nums text-[var(--app-link)]">#{exchange.id}</span>
+                        <span className="truncate" title={exchange.text}>{exchange.text}</span>
+                    </div>
+                    <p role="status" className="text-sm leading-relaxed [overflow-wrap:anywhere]">
+                        {answers[exchange.question]}
+                    </p>
+                </div>
+            )}
+            <form
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-[var(--app-border)] py-1 pl-3 pr-1 focus-within:border-[var(--app-link)]"
+                onSubmit={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    submitQuery()
+                }}
+            >
                 <input
                     className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--app-hint)] sm:text-sm"
                     aria-label={t('session.secretary.ask')}
                     placeholder={t('session.secretary.placeholder')}
                     autoComplete="off"
+                    enterKeyHint="send"
                     maxLength={240}
                     value={query}
                     onChange={(event) => setQuery(event.currentTarget.value)}
@@ -93,14 +117,14 @@ function QuickQuestions({ answers }: { answers: Record<Question, string> }) {
                         event.stopPropagation()
                         if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                             event.preventDefault()
-                            ask()
+                            submitQuery()
                         }
                     }}
                 />
-                <Button type="button" size="sm" className="w-8 rounded-lg p-0" aria-label={t('session.secretary.ask')} disabled={!query.trim()} onClick={ask}>
+                <Button type="submit" size="sm" className="w-8 rounded-lg p-0" aria-label={t('session.secretary.ask')} disabled={!query.trim()}>
                     <ArrowRightIcon />
                 </Button>
-            </div>
+            </form>
         </div>
     )
 }
@@ -215,25 +239,26 @@ export function SessionSecretaryPanel({
     const replyAge = lastReplyAt ? `${t('session.secretary.lastReply')} ${relativeAge(lastReplyAt, now, formatter)}` : null
     const history = !isConnected ? t('session.secretary.offline') : !isLive ? t('session.secretary.history') : null
     const deliveryLabel = t(`session.secretary.delivery.${delivery ?? 'indeterminate'}`)
+    const progressAnswer = [summary, progress, activity, history].filter(Boolean).join(' · ')
     const answers = {
-        progress: [summary, progress, activity, history].filter(Boolean).join(' · '),
+        progress: progressAnswer,
         wait: history ?? [reason, replyAge,
             (delivery === 'failed' || delivery === 'queued' || delivery === 'scheduled') && deliveryLabel
         ].filter(Boolean).join(' · '),
         action: request || modelError ? reason : history ?? (delivery === 'failed' ? deliveryLabel : t('session.secretary.noRequests')),
         delivery: [history, isLive && deliveryLabel].filter(Boolean).join(' '),
-        unsupported: t('session.secretary.unsupported')
+        unsupported: [t('session.secretary.unsupported'), progressAnswer].join(' ')
     }
 
     return (
-        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden [container-type:size] bg-[var(--app-bg)] text-[var(--app-fg)]">
             <header className="flex shrink-0 items-center justify-between border-b border-[var(--app-border)] py-2 pl-4 pr-2">
                 <h2 className="text-sm font-semibold">{t('session.secretary.title')}</h2>
                 <button type="button" className="grid h-9 w-9 place-items-center rounded-lg text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)]" onClick={onClose} aria-label={t('button.close')}>
                     <CloseIcon className="h-4 w-4" />
                 </button>
             </header>
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 [@container(height<20rem)]:py-0 [overflow-wrap:anywhere]">
                 <section className="space-y-3 rounded-xl bg-[var(--app-subtle-bg)] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className={`flex items-center gap-2 text-sm font-semibold ${tone}`}>

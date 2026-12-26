@@ -347,6 +347,18 @@ test('session assistant answers locally with the Hub unavailable and leaves the 
     await input.fill('消息收到了吗？')
     await input.press('Enter')
     await expect(panel.getByRole('status')).toContainText('已交给助手')
+
+    // With the software keyboard open the reply must remain above the input, in view.
+    await page.setViewportSize({ width: 320, height: 330 })
+    for (const [i, question] of ['现在完成了吗', '跑完了吗', '跑完了吗'].entries()) {
+        await input.fill(question)
+        await panel.getByRole('button', { name: '问问会话秘书' }).click()
+        await expect(input).toHaveValue('')
+        await expect(panel.getByText(`#${i + 2}`, { exact: true })).toBeInViewport()
+        await expect(panel.getByText(question, { exact: true })).toBeInViewport()
+        await expect(panel.getByRole('status')).toBeInViewport({ ratio: 1 })
+        await expect(input).toBeInViewport({ ratio: 1 })
+    }
     await input.press('Escape')
     await expect(panel).toHaveCount(0)
     await expect(toggle).toBeFocused()

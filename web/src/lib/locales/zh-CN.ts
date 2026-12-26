@@ -1922,7 +1922,7 @@ export default {
   'session.secretary.error': '出错',
   'session.secretary.tool': '调用工具',
   'session.secretary.ask': '问问会话秘书',
-  'session.secretary.placeholder': '问问秘书，不打断主会话…',
+  'session.secretary.placeholder': '问进度、卡点或消息送达情况…',
   'session.secretary.question.progress': '进度如何？',
   'session.secretary.question.wait': '为何没回？',
   'session.secretary.question.action': '需要我吗？',
