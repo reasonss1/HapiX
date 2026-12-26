@@ -32,6 +32,48 @@ Commit the code and version changes together. Push the tested commit and an immu
 
 Activate the build on the Hub and each target Runner using the release manifest for that commit. Compare the reported version and executable hash after each activation. If an already published release needs a fix, increment the version again and create a new tag.
 
+## Local Hub activation and cleanup
+
+For this fork's local Linux Hub, use a fresh private build directory directly under
+`~/work` for each version. Pass it as `--outdir "$stage"` to the CLI builds.
+Keep the checkout separate and the staging directories writable.
+The host-specific `$stage/activate.py` must install
+independent copies in `~/.hapi/releases/hapi-<version>-runners-<first 12 chars of Linux SHA-256>`,
+verify the live Hub and both Runner downloads, and exit nonzero after any failure
+or rollback. Keep activation and cleanup outside the build command.
+
+Run the following from the repository root **only for an authorized deployment**.
+This command runs the stage's trusted activation script once, then cleans up.
+
+```sh
+bun run release:local "$stage"
+```
+
+The wrapper uses Python 3.11+, the user service `hapi-hub.service`, and
+`http://127.0.0.1:3006/health`. It checks the running executable, version and
+identical staged and installed `manifest.json` records. The manifest must contain
+`version`, `tag`, `sourceCommit`, `sha256`, `sourceArchiveSha256`,
+`windowsArchiveSha256` and `windowsExeSha256`. The wrapper checks the hashes of
+all installed artifacts and the single `hapi.exe` inside the Windows ZIP before
+removing matching files from this build only.
+
+- `release/hapi`, `release/hapi-<version>-win32-x64.zip`, `release/hapi-local-source.tar.gz`
+- Optional copies at `bun-linux-x64-baseline/hapi`, `bun-windows-x64/hapi.exe` and `hapi-local-source.tar.gz`
+
+Keep the staging manifest, logs, scripts, backup and all other files. Subsequent
+checks must read binaries from the installed release. No other build directory,
+runtime cache or installed release is pruned. Symlinks and mismatches stop cleanup.
+An activation failure leaves the staging files available for diagnosis. A cleanup
+failure leaves the activated Hub in place. Resolve the cause and retry while that
+same version is active, without restarting the Hub.
+
+```sh
+bun run release:local --cleanup-only "$stage"
+```
+
+Test the wrapper without touching services or real builds with
+`python3 -B -m unittest discover -s scripts -p test_local_release.py`.
+
 ## Serve a matching Windows Runner
 
 From the same tagged checkout and generated web assets as the Linux Hub, prepare the Windows tunwg, ripgrep and difftastic files and run `bun run --cwd cli build:exe:allinone --target bun-windows-x64`. ZIP the resulting `cli/dist-exe/bun-windows-x64/hapi.exe` as the single entry `hapi.exe` at the archive root. Store the archive as `hapi-<version>-win32-x64.zip` beside the compiled Linux x64 Hub before activation. Keep both files immutable for the lifetime of the process and record their SHA-256 hashes in the release manifest.
