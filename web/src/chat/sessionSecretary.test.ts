@@ -55,7 +55,7 @@ describe('session secretary', () => {
     it('counts stream updates and nested work separately from the last visible reply', () => {
         const result = buildSessionSecretary({
             session,
-            messages: [{ ...user, content: { role: 'assistant' }, id: 'chunk2', createdAt: 2_500 }],
+            messages: [{ ...user, content: { role: 'assistant', content: 'Reply' }, id: 'chunk2', createdAt: 2_500 }],
             blocks: [
                 { ...reply, sourceMessageIds: ['chunk1', 'chunk2'] },
                 { ...tool('Agent'), children: [{ ...reply, createdAt: 4_000 }, tool('Read', {
@@ -65,11 +65,40 @@ describe('session secretary', () => {
             ]
         })
         expect(result).toMatchObject({ lastWorkAt: 6_000, lastReplyAt: 2_500, runningTool: 'Agent' })
+        expect(result.reply?.text).toBe('Reply')
         expect(result.timeline).toMatchObject([
             { title: 'Read', at: 5_000, durationMs: 222 },
             { title: 'Agent', at: 3_000, state: 'running' },
             { kind: 'reply', at: 2_500, title: null }
         ])
+    })
+
+    it('only quotes this turn, ignoring child messages, reasoning, tool logs and the notification footer', () => {
+        const input = { session, messages: [user], blocks: [
+            { ...reply, text: 'Visible text.\nAGENT_NOTIFY_SUMMARY {"summary":"hidden"}' },
+            { ...tool('Test'), children: [{ ...reply, createdAt: 4_000, text: 'child log' }] },
+            { ...reply, kind: 'agent-reasoning' as const, createdAt: 5_000, text: 'private' },
+        ] }
+        expect(buildSessionSecretary(input).reply).toEqual({ id: 'r', text: 'Visible text.' })
+        expect(buildSessionSecretary({ ...input, isLive: false }).reply).toBeNull()
+        const hidden = { ...user, id: 'r', content: { role: 'agent', content: {
+            type: 'output', data: { isSidechain: true }
+        } } }
+        expect(buildSessionSecretary({ ...input, messages: [hidden] }).reply).toBeNull()
+        const later = { ...user, createdAt: 6_000, invokedAt: 7_000 }
+        expect(buildSessionSecretary({ ...input, messages: [later] }).reply).toBeNull()
+        expect(buildSessionSecretary({ ...input, messages: [{ ...later, invokedAt: null }] }).reply?.text).toBe('Visible text.')
+        expect(buildSessionSecretary({ ...input, messages: [{ ...later, steered: true }] }).reply?.text).toBe('Visible text.')
+    })
+
+    it('never reports a late tool from the previous turn as progress on the new task', () => {
+        const result = buildSessionSecretary({ session, messages: [], blocks: [
+            reply, tool('old', { state: 'completed', completedAt: 8_000 }),
+            { kind: 'user-text', text: 'Check another file', localId: null, id: 'new', createdAt: 5_000 }
+        ] })
+        expect(result.task).toBe('Check another file')
+        expect(result.reply).toBeNull()
+        expect(result.lastStep).toBeNull()
     })
 
     it('keeps six recent events by activity time, including late results and explicit errors', () => {

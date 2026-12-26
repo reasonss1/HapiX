@@ -2966,6 +2966,16 @@ function SessionChatInner(props: SessionChatProps) {
                                 && !props.isSyncingTail && !props.isCatchingUpFromCache
                                 && !props.hasMoreNewerMessages && !props.messagesWarning}
                             onClose={closeSecretary}
+                            onOpenReply={(messageId) => {
+                                setSecretaryOpen(false)
+                                setTerminalVisible(false)
+                                // Locate the already loaded message in place. Keep its text out of the URL.
+                                setPendingMessageTarget({
+                                    messageId,
+                                    version: ++pendingRequestSequenceRef.current,
+                                    fromRoute: false,
+                                })
+                            }}
                             onOpenRequest={requestId => {
                                 setSecretaryOpen(false)
                                 setTerminalVisible(false)

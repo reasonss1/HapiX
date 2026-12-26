@@ -22,14 +22,17 @@ type SessionSecretaryPanelProps = {
     isConnected?: boolean
     attachedJob?: AttachedJob | null
     onOpenRequest?: (requestId: string) => void
+    onOpenReply?: (messageId: string) => void
     onClose: () => void
 }
 
-const questions = ['progress', 'wait', 'action', 'delivery'] as const
-type Question = typeof questions[number] | 'unsupported'
+const questions = ['progress', 'result', 'wait', 'action', 'delivery'] as const
+type Question = typeof questions[number] | 'hello' | 'unsupported'
 
 // Only answer from the local snapshot. Never forward a question to the main session.
 function identifyQuestion(text: string): Question {
+    if (/^(?:hi+|hey|hello|你好呀?|您好|嗨|哈[啰喽]|在[吗么嘛]?|小?秘书[在吗]*|こんにちは|привет)[\s!！?？。.~～]*$/iu.test(text)) return 'hello'
+    if (/结果|成果|结论|产出|交付|怎么样了|完成了吗|弄好|做好|好了吗|跑完|上次回复|最近.*(回复|说)|说了什么|回复了什么|result|outcome|last reply|finished|結果|результат/iu.test(text)) return 'result'
     if (/要我|用我|我需要(?!知道|了解|看)|我来|我应该|我该|我能做|插手|介入|干预|帮忙|待确认|批准|审批|授权|待处理|需要处理|等我|need me|need.*(input|help)|should i|do i|approval|action|нуж|подтверд|от меня|対応|承認|必要/iu.test(text)) return 'action'
     if (/回复|不理|不回|没回|没理|不说话|回我|没信|reply|replied|respond|ответ|返信|返事/iu.test(text)) return 'wait'
     if (/收到|送达|排队|看到.*(消息|要求)|消息.*(到|看)|发出去|发成功|已读|deliver|receiv|queue|did .* (get|see)|достав|получ|очеред|届|配信|送信/iu.test(text)) return 'delivery'
@@ -49,13 +52,16 @@ function relativeAge(at: number | null, now: number, formatter: Intl.RelativeTim
 
 type Exchange = { id: number, text: string, question: Question }
 
-function QuickQuestions({ answers }: { answers: Record<Question, string> }) {
-    const { t, locale } = useTranslation()
+function QuickQuestions({ answers, openReply }: {
+    answers: Record<Question, string>
+    openReply?: () => void
+}) {
+    const { t } = useTranslation()
     const [exchange, setExchange] = useState<Exchange | null>(null)
     const [query, setQuery] = useState('')
 
-    // Each submission gets a fresh, visible receipt, even when its answer is unchanged.
-    // Keep the question, not a snapshot of the answer, so delivery and approvals stay live.
+    // Reset the answer scroll position on each submission. New session events
+    // update the open answer without another submission or a network request.
     function ask(text: string, question: Question) {
         setExchange(previous => ({ id: (previous?.id ?? 0) + 1, text, question }))
     }
@@ -69,30 +75,34 @@ function QuickQuestions({ answers }: { answers: Record<Question, string> }) {
 
     return (
         <div className="@container flex min-h-0 flex-col gap-2 border-t border-[var(--app-border)] p-3 [@container(height<17rem)]:py-1">
-            <div className={`grid shrink-0 grid-cols-2 gap-1.5 [@container(height<20rem)]:flex [@container(height<20rem)]:overflow-x-auto ${locale === 'zh-CN' ? '@min-[19rem]:grid-cols-4' : ''}`}>
-                {questions.map((key) => (
-                    <Button
-                        key={key}
-                        type="button"
-                        variant={key === exchange?.question ? 'default' : 'outline'}
-                        size="sm"
-                        className="h-auto min-h-8 whitespace-normal rounded-full px-1 py-1 text-xs [@container(height<20rem)]:shrink-0"
-                        aria-pressed={key === exchange?.question}
-                        onClick={() => ask(t(`session.secretary.question.${key}`), key)}
-                    >
-                        {t(`session.secretary.question.${key}`)}
-                    </Button>
-                ))}
+            <div className="flex shrink-0 gap-1 overflow-x-auto">
+                {questions.map((key) => {
+                    const label = t(`session.secretary.question.${key}`)
+                    const selected = key === exchange?.question
+                    return (
+                        <Button key={key} type="button" size="sm" variant={selected ? 'default' : 'outline'}
+                            className="h-8 shrink-0 grow rounded-full px-1.5 text-xs"
+                            aria-label={label} aria-pressed={selected} onClick={() => ask('', key)}
+                        >
+                            {t(`session.secretary.short.${key}`)}
+                        </Button>
+                    )
+                })}
             </div>
             {exchange && (
-                <div key={exchange.id} className="min-h-0 max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-[var(--app-subtle-bg)] px-3 py-2">
-                    <div className="mb-1 flex items-center gap-2 text-xs text-[var(--app-hint)]">
-                        <span className="shrink-0 tabular-nums text-[var(--app-link)]">#{exchange.id}</span>
-                        <span className="truncate" title={exchange.text}>{exchange.text}</span>
+                <div key={exchange.id} className="min-h-0 max-h-56 overflow-y-auto overscroll-contain rounded-xl bg-[var(--app-subtle-bg)] px-3 py-2">
+                    <div className="mb-1 flex items-center gap-2 text-xs [@container(height<17rem)]:hidden">
+                        <span className="shrink-0 font-semibold text-[var(--app-link)]">{t('session.secretary.title')}</span>
+                        {exchange.text && <span className="truncate text-[var(--app-hint)]" title={exchange.text}>{exchange.text}</span>}
                     </div>
-                    <p role="status" className="text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    <p role="status" className="whitespace-pre-line text-sm leading-relaxed [overflow-wrap:anywhere]">
                         {answers[exchange.question]}
                     </p>
+                    {openReply && exchange.question !== 'action' && exchange.question !== 'delivery' && (
+                        <button type="button" className="mt-1 text-xs font-medium text-[var(--app-link)]" onClick={openReply}>
+                            {t('session.secretary.openReply')}
+                        </button>
+                    )}
                 </div>
             )}
             <form
@@ -182,14 +192,14 @@ function ActivityTimeline({ timeline, now }: { timeline: readonly SecretaryActiv
 }
 
 export function SessionSecretaryPanel({
-    session, blocks, messages, isLive, isConnected = true, attachedJob, onClose, onOpenRequest
+    session, blocks, messages, isLive, isConnected = true, attachedJob, onClose, onOpenRequest, onOpenReply
 }: SessionSecretaryPanelProps) {
     const { t, locale } = useTranslation()
     const formatter = useMemo(() => new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }), [locale])
     // Keep the cached timeline offline, without extending open tools or surfacing stale requests.
     const snapshot = useMemo(() => buildSessionSecretary({
-        session: isConnected ? session : { ...session, active: false }, blocks, messages, isLive
-    }), [session, blocks, messages, isLive, isConnected])
+        session: isConnected ? session : { ...session, active: false }, blocks, messages, isLive, t
+    }), [session, blocks, messages, isLive, isConnected, t])
     const { pending, turnStartedAt, lastWorkAt, lastReplyAt, timeline, runningTool, delivery } = snapshot
     const clock = useHubClock()
     const [now, setNow] = useState(() => clock?.now() ?? Date.now())
@@ -206,7 +216,7 @@ export function SessionSecretaryPanel({
         noHeartbeat: t('session.item.attachedJob.noHeartbeat')
     })].join(' · ')
     const state = job && (snapshot.state === 'inactive' || snapshot.state === 'idle') ? 'background' : snapshot.state
-    const tasks = session.todos ?? []
+    const tasks = session.todosUpdatedAt != null && session.todosUpdatedAt < snapshot.requestAt ? [] : session.todos ?? []
     const completed = tasks.filter(task => task.status === 'completed').length
     const current = tasks.find(task => task.status === 'in_progress')?.content
     const progress = tasks.length ? `${t('session.status.tasks')} ${completed}/${tasks.length}` : null
@@ -227,7 +237,6 @@ export function SessionSecretaryPanel({
         : state === 'working' || state === 'background' ? 'text-[var(--app-badge-success-text)]'
         : 'text-[var(--app-hint)]'
     const summary = [label, detail, jobInfo].filter(Boolean).join(' · ')
-    const activity = lastWorkAt && !detail ? `${t('session.secretary.lastWork')} ${relativeAge(lastWorkAt, now, formatter)}` : null
     const times = [[t('session.secretary.lastWork'), lastWorkAt], [t('session.secretary.lastReply'), lastReplyAt]] as const
     const reason = request ? [request, getPendingRequestDetail(pending[0]).text].join(' · ')
         : modelError ? modelError
@@ -239,15 +248,48 @@ export function SessionSecretaryPanel({
     const replyAge = lastReplyAt ? `${t('session.secretary.lastReply')} ${relativeAge(lastReplyAt, now, formatter)}` : null
     const history = !isConnected ? t('session.secretary.offline') : !isLive ? t('session.secretary.history') : null
     const deliveryLabel = t(`session.secretary.delivery.${delivery ?? 'indeterminate'}`)
-    const progressAnswer = [summary, progress, activity, history].filter(Boolean).join(' · ')
+    const { reply, lastStep, task } = snapshot
+    const deliveryIssue = delivery === 'failed' || delivery === 'queued' || delivery === 'scheduled' || delivery === 'sending'
+        ? deliveryLabel : null
+    const lastOperation = lastStep && lastStep.at > (lastReplyAt ?? 0) ? lastStep : null
+    const stepText = lastOperation?.kind === 'retry' ? t('session.secretary.retrying')
+        : lastOperation?.state === 'error' ? lastOperation.title
+            ? t('session.secretary.failedStep', { text: lastOperation.title }) : t('session.secretary.toolError')
+        : lastOperation?.state === 'completed' && lastOperation.title
+            ? t('session.secretary.finishedStep', { text: lastOperation.title }) : null
+    const next = tasks.find(item => item.status === 'pending')
+    const plan = tasks.length ? t('session.secretary.plan', { done: completed, total: tasks.length }) : null
+    const nextStep = next && state === 'working' ? t('session.secretary.next', { text: next.content }) : null
+    const lastDone = tasks.findLast(item => item.status === 'completed')
+    const done = !stepText && !reply && lastDone ? t('session.secretary.finishedStep', { text: lastDone.content }) : null
+    const notice = request || modelError ? reason : state === 'external' ? summary : null
+    const activeStep = state === 'working' && detail && (!quiet || runningTool)
+        ? t('session.secretary.running', { text: detail }) : null
+    const background = jobInfo || (state === 'background' ? label : null)
+    const latest = reply && t(state === 'idle' && !lastOperation ? 'session.secretary.answer' : 'session.secretary.quote', {
+        text: reply.text
+    })
+    const topic = !latest && !activeStep && !stepText && task ? t('session.secretary.task', { text: task }) : null
+    const pendingResult = state !== 'idle' || !reply || lastOperation != null || modelError != null
+    const noProgress = !notice && !activeStep && !background && !latest && !stepText && !done && !deliveryIssue
+        ? state === 'working' ? t('session.secretary.noUpdate')
+        : state === 'inactive' ? reason
+        : task || snapshot.requestAt ? t('session.secretary.noResult') : t('session.secretary.noTask')
+        : null
+    const lines = (...items: (string | null | false)[]) => [...new Set(items.filter(Boolean))].join('\n')
+    const intervention = state === 'working' && !notice && !deliveryIssue ? t('session.secretary.noRequests') : null
+    const progressAnswer = history ?? lines(notice, activeStep, background, stepText, latest, topic, done, plan, nextStep,
+        quiet ? reason : noProgress, deliveryIssue, intervention)
+    const resultAnswer = history ?? lines(notice, deliveryIssue, pendingResult && !noProgress && t('session.secretary.noResult'),
+        latest, stepText, activeStep, background, topic, noProgress, done, plan)
     const answers = {
+        hello: [t('session.secretary.hello'), progressAnswer].join(locale === 'zh-CN' || locale === 'ja' ? '' : ' '),
         progress: progressAnswer,
-        wait: history ?? [reason, replyAge,
-            (delivery === 'failed' || delivery === 'queued' || delivery === 'scheduled') && deliveryLabel
-        ].filter(Boolean).join(' · '),
+        result: resultAnswer,
+        wait: history ?? lines(notice, deliveryIssue, stepText, reason, latest, replyAge),
         action: request || modelError ? reason : history ?? (delivery === 'failed' ? deliveryLabel : t('session.secretary.noRequests')),
         delivery: [history, isLive && deliveryLabel].filter(Boolean).join(' '),
-        unsupported: [t('session.secretary.unsupported'), progressAnswer].join(' ')
+        unsupported: lines(progressAnswer, t('session.secretary.unsupported'))
     }
 
     return (
@@ -268,6 +310,8 @@ export function SessionSecretaryPanel({
                         {turnStartedAt != null && <span className="text-xs tabular-nums">{t('session.secretary.turn', { time: formatDuration(Math.max(0, now - turnStartedAt)) })}</span>}
                     </div>
                     {detail && <p className="line-clamp-2 text-sm" title={detail}>{detail}</p>}
+                    {!detail && stepText && !history && <p className="text-sm">{stepText}</p>}
+                    {latest && !history && <p className="line-clamp-3 text-sm [overflow-wrap:anywhere]">{latest}</p>}
                     {jobInfo && <p className="text-sm tabular-nums">{jobInfo}</p>}
                     {quiet && <p className="text-xs">{t('session.secretary.quietHint')}</p>}
                     {history && <p className="text-xs text-[var(--app-hint)]">{history}</p>}
@@ -312,7 +356,9 @@ export function SessionSecretaryPanel({
                     </section>
                 )}
             </div>
-            <QuickQuestions key={session.id} answers={answers} />
+            <QuickQuestions key={session.id} answers={answers}
+                openReply={reply && !history && onOpenReply ? () => onOpenReply(reply.id) : undefined}
+            />
         </div>
     )
 }

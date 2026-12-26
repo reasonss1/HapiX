@@ -100,23 +100,26 @@ describe('SessionSecretaryPanel', () => {
         const { rerender } = render(view('first'))
         const input = screen.getByRole('textbox')
         const send = screen.getByRole('button', { name: '问问会话秘书' })
-        for (const [i, text] of ['现在完成了吗', '跑完了吗', '跑完了吗', '我需要知道他进行到哪一步'].entries()) {
+        let previous: HTMLElement | null = null
+        for (const text of ['现在完成了吗', '跑完了吗', '跑完了吗', '我需要知道他进行到哪一步']) {
             fireEvent.change(input, { target: { value: text } })
             fireEvent.click(send)
             expect(input).toHaveValue('')
             expect(screen.getByText(text)).toBeVisible()
-            expect(screen.getByText(`#${i + 1}`)).toBeVisible()
-            expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+            expect(screen.getByRole('status')).not.toBe(previous)
+            previous = screen.getByRole('status')
+            expect(screen.queryByText(/^#\d+$/)).toBeNull()
+            expect(screen.getByRole('status')).toHaveTextContent('正在执行「Test」')
             expect(screen.getByRole('status')).not.toHaveTextContent('我可以查进度')
         }
         const shortcut = screen.getByRole('button', { name: '进度如何？' })
         fireEvent.click(shortcut)
         fireEvent.click(shortcut)
-        expect(screen.getByText('#6')).toBeVisible()
-        expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+        expect(screen.getByRole('status')).not.toBe(previous)
+        expect(screen.getByRole('status')).toHaveTextContent('正在执行「Test」')
         rerender(view('second'))
         expect(screen.queryByRole('status')).toBeNull()
-        expect(screen.queryByText('#6')).toBeNull()
+        expect(screen.queryByText('我需要知道他进行到哪一步')).toBeNull()
     })
 
     it('handles native form submission and gives a live status for unrecognized questions', () => {
@@ -135,14 +138,94 @@ describe('SessionSecretaryPanel', () => {
         expect(screen.queryByRole('status')).toBeNull()
         fireEvent.submit(input.form!)
         expect(screen.getByText('你好')).toBeVisible()
-        expect(screen.getByRole('status')).toHaveTextContent('我可以查进度')
-        expect(screen.getByRole('status')).toHaveTextContent('运行中 · Test')
+        expect(screen.getByRole('status')).toHaveTextContent('我在。')
+        expect(screen.getByRole('status')).toHaveTextContent('Starting')
+        expect(screen.getByRole('status')).toHaveTextContent('正在执行「Test」')
         fireEvent.change(input, { target: { value: '天气如何' } })
         fireEvent.submit(input.form!)
         expect(screen.getByText('天气如何')).toBeVisible()
-        expect(screen.getByText('#2')).toBeVisible()
+        expect(screen.getByRole('status')).toHaveTextContent('我可以查进度')
         expect(input).toHaveValue('')
         expect(parentSubmit).not.toHaveBeenCalled()
+    })
+
+    it('quotes public progress for HI and follows the result live without attributing it to a later request', () => {
+        vi.useFakeTimers().setSystemTime(now)
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const onOpenReply = vi.fn()
+        const view = (thinking: boolean, text: string, newTurn = false) => (
+            <I18nProvider>
+                <SessionSecretaryPanel
+                    session={{ ...session, thinking, activeTurnStartedAt: newTurn ? now : now - 90_000 }}
+                    messages={[]}
+                    blocks={[{ kind: 'agent-text', id: 'public', localId: null, createdAt: now - 55_000, text }]}
+                    isLive onClose={vi.fn()} onOpenReply={onOpenReply}
+                />
+            </I18nProvider>
+        )
+        const { rerender } = render(view(true, '已修复导入，正在验证。'))
+        const input = screen.getByRole('textbox')
+        fireEvent.change(input, { target: { value: 'HI' } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        const answer = screen.getByRole('status')
+        expect(answer).toHaveTextContent('我在。')
+        expect(answer).toHaveTextContent('已修复导入，正在验证。')
+        expect(answer).toHaveTextContent('暂时没有需要你')
+        fireEvent.click(screen.getByRole('button', { name: '有结果吗？' }))
+        expect(screen.getByRole('status')).toHaveTextContent('还没看到最终回复')
+        rerender(view(false, '**18 项测试通过**，重复导入已修复。'))
+        expect(screen.getByRole('status')).toHaveTextContent('18 项测试通过')
+        expect(screen.getByRole('status')).not.toHaveTextContent('还没看到最终回复')
+        fireEvent.click(screen.getByRole('button', { name: '查看原文' }))
+        expect(onOpenReply).toHaveBeenCalledWith('public')
+        rerender(view(true, '18 项测试通过', true))
+        expect(screen.getByRole('status')).not.toHaveTextContent('18 项测试通过')
+        expect(screen.getByRole('status')).toHaveTextContent('暂时没有新步骤')
+        expect(screen.queryByRole('button', { name: '查看原文' })).toBeNull()
+    })
+
+    it('explains a tool-only Codex session without showing the raw command or promising success', () => {
+        vi.useFakeTimers().setSystemTime(now)
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const tool = blocks[1]
+        if (tool.kind !== 'tool-call') throw new Error('Missing fixture tool')
+        const finished: ChatBlock = { ...tool, tool: {
+            ...tool.tool, name: 'CodexBash', state: 'completed', completedAt: now - 1_000,
+            input: { command: ['bash', '-lc', 'cd project && bun run test:web -- private-file'] }
+        } }
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel session={session} blocks={[finished]} messages={[]} isLive onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        fireEvent.click(screen.getByRole('button', { name: '有结果吗？' }))
+        expect(screen.getByRole('status')).toHaveTextContent('刚完成的操作是「运行测试」')
+        expect(screen.getByRole('status')).toHaveTextContent('还没看到最终回复')
+        expect(screen.queryByText(/CodexBash|private-file/)).toBeNull()
+    })
+
+    it('reports actual steps and the plan while waiting for a reply', () => {
+        vi.useFakeTimers().setSystemTime(now)
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const tool = blocks[1]
+        if (tool.kind !== 'tool-call') throw new Error('Missing fixture tool')
+        const finished: ChatBlock = { ...tool, tool: {
+            ...tool.tool, state: 'completed', completedAt: now - 1_000, nativeTitle: '修复导入逻辑'
+        } }
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel session={{ ...session, todos: [
+                    { id: '1', content: '修复', priority: 'medium', status: 'completed' },
+                    { id: '2', content: '跑回归测试', priority: 'medium', status: 'in_progress' },
+                    { id: '3', content: '整理报告', priority: 'medium', status: 'pending' }
+                ] }} blocks={[finished]} messages={[]} isLive onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        fireEvent.click(screen.getByRole('button', { name: '进度如何？' }))
+        const status = screen.getByRole('status')
+        for (const text of ['修复导入逻辑', '跑回归测试', '1/3', '整理报告']) expect(status).toHaveTextContent(text)
+        fireEvent.click(screen.getByRole('button', { name: '有结果吗？' }))
+        expect(screen.getByRole('status')).toHaveTextContent('还没看到最终回复')
     })
 
     it('explains a reported model error without exposing the raw log or retaining recovered errors', () => {

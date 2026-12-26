@@ -350,13 +350,15 @@ test('session assistant answers locally with the Hub unavailable and leaves the 
 
     // With the software keyboard open the reply must remain above the input, in view.
     await page.setViewportSize({ width: 320, height: 330 })
-    for (const [i, question] of ['现在完成了吗', '跑完了吗', '跑完了吗'].entries()) {
+    for (const question of ['HI', '现在完成了吗', '结果呢', '结果呢']) {
         await input.fill(question)
         await panel.getByRole('button', { name: '问问会话秘书' }).click()
         await expect(input).toHaveValue('')
-        await expect(panel.getByText(`#${i + 2}`, { exact: true })).toBeInViewport()
-        await expect(panel.getByText(question, { exact: true })).toBeInViewport()
-        await expect(panel.getByRole('status')).toBeInViewport({ ratio: 1 })
+        const answer = panel.getByRole('status')
+        await expect(answer).toContainText('还没看到最终回复')
+        if (question === 'HI') await expect(answer).toContainText('我在。')
+        await expect(panel.getByText(/^#\d+$/)).toHaveCount(0)
+        await expect(answer).toBeInViewport()
         await expect(input).toBeInViewport({ ratio: 1 })
     }
     await input.press('Escape')
