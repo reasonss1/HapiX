@@ -36,6 +36,10 @@ async function setup(t, {
             if (url.endsWith('/api/machines?includeOffline=true')) return { ok: true, json: async () => ({ machines: [{ id: 'machine', metadata: { workspaceRoots: roots, happyCliVersion: version } }] }) }
             if (url.endsWith('/api/auth')) return { ok: true, json: async () => ({ token: 'jwt' }) }
             if (url.endsWith('/api/runner-enrollment/redeem')) return { ok: true, json: async () => ({ accessToken: 'saved-token' }) }
+            if (url === hub + '/api/codex-sources/devices/machine/retry') {
+                calls.push(['retry', options.method, options.headers.Authorization, options.body])
+                return { ok: true, json: async () => ({}) }
+            }
             if (url.endsWith('/api/codex-sources')) {
                 assert.equal(options.headers.Authorization, 'Bearer jwt')
                 assert(sourceStatus.length > 0, 'unexpected source status request')
@@ -139,6 +143,11 @@ async function customBuildFixture(t, {
     return { ...fixture, active, old, staged, artifactBytes }
 }
 
+function managedSource(active, token = 'saved-token', apiKey = 'fixture-private-key') {
+    const scope = createHash('sha256').update(JSON.stringify([hub, token, 'machine'])).digest('hex')
+    return { scope, config: { version: active.version, source: { id: active.sourceId, apiKey } } }
+}
+
 test('fresh setup prepares Codex before starting Runner and waits for its source receipt', async t => {
     const active = { sourceId: 'source', version: 3 }
     const device = { id: 'machine', online: true, supportsSync: true }
@@ -152,7 +161,7 @@ test('fresh setup prepares Codex before starting Runner and waits for its source
     sandbox.markMachineReady = async () => {
         const path = join(home, 'settings.json')
         const settings = JSON.parse(await fs.readFile(path, 'utf8'))
-        await fs.writeFile(path, JSON.stringify({ ...settings, machineId: 'machine' }))
+        await fs.writeFile(path, JSON.stringify({ ...settings, machineId: 'machine', codexModelSource: managedSource(active) }))
     }
     vm.runInContext(`
         const verify = startAndVerify;
@@ -169,21 +178,64 @@ test('fresh setup prepares Codex before starting Runner and waits for its source
     assert(calls.some(([method, url]) => method === 'request' && url === hub + '/api/runner-enrollment/redeem'))
     assert.equal(calls.find(([method]) => method === 'run')[2].join(' '), 'runner install-codex')
     assert(output.some(message => message.startsWith('Codex source synced.')))
+    assert(!output.join(' ').includes('fixture-private-key'))
 })
 
 test('a device with no active source stays enrolled, and failed writes report how to retry', async t => {
     const { api, calls, output, home } = await setup(t, {
         sourceStatus: [
-            { active: null, devices: [] },
-            { active: { version: 1 }, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'failed' }] }
+            { active: null, sources: [], devices: [] },
+            { active: null, sources: [{ id: 'saved' }], devices: [] },
+            ...Array(2).fill({ active: { version: 1 }, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'failed' }] })
         ]
     })
     const context = { hub, jwt: 'jwt', accessToken: 'saved-token', settingsPath: join(home, 'settings.json') }
     await api.waitForCodexSource({ ...context, accessToken: 'saved-token:other' })
     assert.equal(calls.length, 0)
     await api.waitForCodexSource(context)
-    assert(output.some(message => message.startsWith('No Codex source')))
-    await assert.rejects(api.waitForCodexSource(context), /could not save the Codex source/)
+    assert(output.some(message => message.includes('No Hub Codex source')))
+    await api.waitForCodexSource(context)
+    assert(output.some(message => message.includes('saved but inactive') && message.includes('No API key was sent')))
+    assert(output.some(message => message.includes('Sync to devices') && message.includes('NEW Codex session')))
+    assert(calls.every(([type, url]) => type === 'request' && url === hub + '/api/codex-sources'))
+    await assert.rejects(api.waitForCodexSource(context), /could not confirm the local Codex API key/)
+    assert.deepEqual(calls.filter(([type]) => type === 'retry'), [['retry', 'POST', 'Bearer jwt', '{}']])
+})
+
+test('a stale receipt retries this device once and verifies the key on disk before success', async t => {
+    const active = { sourceId: 'source', version: 3 }
+    const synced = { active, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'synced' }] }
+    const { api, home, calls, output, sandbox } = await setup(t, { sourceStatus: [synced, synced] })
+    const settingsPath = join(home, 'settings.json')
+    const getResponse = sandbox.fetch
+    sandbox.fetch = async (url, options) => {
+        if (url.endsWith('/devices/machine/retry')) {
+            const settings = JSON.parse(await fs.readFile(settingsPath, 'utf8'))
+            await fs.writeFile(settingsPath, JSON.stringify({ ...settings, codexModelSource: managedSource(active) }))
+        }
+        return getResponse(url, options)
+    }
+    await api.waitForCodexSource({ hub, jwt: 'jwt', accessToken: 'saved-token', settingsPath })
+    assert.deepEqual(calls.filter(([type]) => type === 'retry'), [['retry', 'POST', 'Bearer jwt', '{}']])
+    assert(output.some(message => message.startsWith('Codex source synced.')))
+    assert(!output.join(' ').includes('fixture-private-key'))
+})
+
+test('an old version, different source, wrong profile or blank key cannot confirm a Hub receipt', async t => {
+    const active = { sourceId: 'source', version: 3 }
+    const synced = { active, devices: [{ id: 'machine', online: true, supportsSync: true, status: 'synced' }] }
+    const { api, home, output } = await setup(t, { sourceStatus: Array(8).fill(synced) })
+    const settingsPath = join(home, 'settings.json')
+    const settings = JSON.parse(await fs.readFile(settingsPath, 'utf8'))
+    for (const codexModelSource of [
+        managedSource({ ...active, version: 2 }), managedSource({ ...active, sourceId: 'other' }),
+        managedSource(active, 'other-token'), managedSource(active, 'saved-token', '   '),
+    ]) {
+        await fs.writeFile(settingsPath, JSON.stringify({ ...settings, codexModelSource }))
+        await assert.rejects(api.waitForCodexSource({ hub, jwt: 'jwt', accessToken: 'saved-token', settingsPath }),
+            /could not confirm the local Codex API key/)
+    }
+    assert(!output.some(message => message.includes('synced') || message.includes('fixture-private-key')))
 })
 
 test('first install passes the actual working directory to Runner and persists it', async t => {

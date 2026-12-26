@@ -77,7 +77,7 @@ export default function SettingsCodexSourcesPage() {
             <SettingsSection title={t('settings.codexSources.sources')}>
                 <div className="space-y-3 p-3">
                     <p className="text-sm text-[var(--app-hint)]">
-                        {active ? t('settings.codexSources.active', { name: active.name, model: active.defaultModel, version: active.version }) : t('settings.codexSources.inactive')}
+                        {active ? t('settings.codexSources.active', { name: active.name, model: active.defaultModel, version: active.version }) : t(sources.length ? 'settings.codexSources.savedOnly' : 'settings.codexSources.inactive')}
                     </p>
                     {selected && (
                         <div className="space-y-1 text-sm">

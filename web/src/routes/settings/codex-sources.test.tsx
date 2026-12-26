@@ -56,6 +56,7 @@ describe('Codex source editor', () => {
             name: saved.name, baseUrl: saved.baseUrl, defaultModel: 'second', models: ['first', 'second']
         }, saved.id))
         expect(api.syncCodexSource).not.toHaveBeenCalled()
+        expect((await screen.findByText(/尚未启用/)).textContent).toContain('同步到设备')
     })
 
     it('retains manual choices across lookup failure and requires a new key for a changed URL', async () => {

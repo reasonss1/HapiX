@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { MACHINE_DISPLAY_NAME_MAX_LENGTH } from '@hapi/protocol'
+import { Link } from '@tanstack/react-router'
+import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MACHINE_DISPLAY_NAME_MAX_LENGTH, type CodexSourcesResponse } from '@hapi/protocol'
 import type { ApiClient } from '@/api/client'
 import type { MachinesResponse } from '@/types/api'
 import { useAppContext } from '@/lib/app-context'
@@ -16,7 +18,7 @@ import { RunnerEnrollment } from '@/components/settings/RunnerEnrollment'
 import { ChevronRightIcon, SettingsPageContent, SettingsSection } from '@/components/settings/SettingsPrimitives'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 
-function MachineRow(props: { api: ApiClient | null; machine: ManagedMachine }) {
+function MachineRow(props: { api: ApiClient | null; machine: ManagedMachine; sourceStatus?: CodexSourcesResponse['devices'][number]['status'] }) {
     const { t } = useTranslation()
     const queryClient = useQueryClient()
     const [editing, setEditing] = useState(false)
@@ -143,6 +145,7 @@ function MachineRow(props: { api: ApiClient | null; machine: ManagedMachine }) {
                         {typeof props.machine.sessionCount === 'number'
                             ? ` · ${t('settings.machines.sessionCount', { count: props.machine.sessionCount })}`
                             : ''}
+                        {props.sourceStatus && ` · Codex · ${t(`settings.codexSources.${props.sourceStatus}`)}`}
                     </div>
                 </div>
                 <button
@@ -194,13 +197,38 @@ function MachineRow(props: { api: ApiClient | null; machine: ManagedMachine }) {
 
 export default function SettingsMachinesPage() {
     const { t } = useTranslation()
-    const { api, baseUrl, createRunnerEnrollment } = useAppContext()
+    const { api, token, baseUrl, createRunnerEnrollment } = useAppContext()
     const { machines, isLoading, error } = useMachineManagement(api)
+    const owner = getNamespaceFromToken(token) === 'default'
+    const sources = useQuery({
+        queryKey: queryKeys.codexSources,
+        queryFn: () => api.getCodexSources(),
+        enabled: owner && Boolean(api),
+        refetchInterval: 5000,
+        retry: false,
+    })
+    const view = owner && !sources.isError ? sources.data : undefined
+    const active = view?.active
+    const statuses = new Map(active ? view?.devices.map(device => [device.id, device.status] as const) : [])
 
     return (
         <SettingsPageContent description={t('settings.machines.description')}>
             <SettingsSection title={t('settings.machines.section')}>
                 <RunnerEnrollment key={baseUrl} baseUrl={baseUrl} createRunnerEnrollment={createRunnerEnrollment} />
+                {owner && (
+                    <div className="space-y-1 px-3 py-2 text-sm">
+                        <p role="status" className={active ? 'text-[var(--app-hint)]' : 'font-medium'}>
+                            {sources.isError ? t('settings.codexSources.loadError')
+                                : !view ? t('misc.loading')
+                                : active ? t('settings.machines.enrollment.sourceActive', { name: active.name, model: active.defaultModel })
+                                : view.sources.length ? t('settings.codexSources.savedOnly')
+                                : t('settings.machines.enrollment.noSource')}
+                        </p>
+                        <Link to="/settings/codex-sources" className="text-[var(--app-link)] hover:underline">
+                            {t('settings.codexSources.title')}
+                        </Link>
+                    </div>
+                )}
                 {isLoading ? (
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.loading')}</div>
                 ) : error ? (
@@ -209,7 +237,7 @@ export default function SettingsMachinesPage() {
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.empty')}</div>
                 ) : (
                     machines.map((machine) => (
-                        <MachineRow key={machine.id} api={api} machine={machine} />
+                        <MachineRow key={machine.id} api={api} machine={machine} sourceStatus={statuses.get(machine.id)} />
                     ))
                 )}
             </SettingsSection>

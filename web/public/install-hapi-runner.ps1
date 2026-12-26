@@ -243,12 +243,17 @@ function Show-CodexSourceStatus([string]$Jwt) {
         if (!$machineId) { return }
         $state = Invoke-Hub '/api/codex-sources' $null $Jwt
         if (!$state.active) {
-            Write-Host 'No active Hub Codex source. Codex sessions will use the local configuration.'
+            if ($state.sources) {
+                Write-Warning 'A Codex source is saved but inactive. No API key was sent.'
+            } else {
+                Write-Warning 'No active Hub Codex source. No API key was sent.'
+            }
+            Write-Host 'To use a Hub key, open Settings > Codex model sources, choose Sync to devices and wait for Synced. Then start a NEW Codex session. No reinstall needed.'
             return
         }
         $device = $state.devices | Where-Object { $_.id -ceq $machineId } | Select-Object -First 1
         if ($device.online -and $device.supportsSync -and $device.status -eq 'synced') {
-            Write-Host 'Hub Codex source synced to this device.'
+            Write-Host 'Hub Codex source synced to this device. Start a new HapiX Codex session to use it.'
         } elseif ($device.status -eq 'failed') {
             Write-Warning 'Codex source sync failed. Retry from Codex model sources in the Hub.'
         } else {

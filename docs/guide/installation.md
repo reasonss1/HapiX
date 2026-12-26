@@ -48,6 +48,8 @@ sessions when requested through the hub. See the [architecture overview](./how-i
 
 Open **Settings → Devices** on the Hub. Select **Linux** or **Windows** and choose **Copy install command**. **Install Runner** displays the instructions and a link to the selected script. The script link never includes credentials. Run the command from a directory you want to make available on the device. On Linux, use Bash with curl or wget. The Linux installer sets up missing Node.js and Codex dependencies.
 
+If you use a Hub API key, check **Codex model sources** before installing. A saved source stays inactive until you choose **Sync to devices**. A connected Runner can still use local Codex credentials. If you connected first, sync the source, wait for **Synced** beside the device and start a **new** HapiX Codex session. Existing sessions keep their original provider. You can leave the Runner installed.
+
 ### Select Codex models
 
 Open **Settings → Codex model sources** as the Hub owner and add or edit a source. With a public HTTPS API base URL such as `https://api.example.com/v1`, the editor loads the provider's `/models` list automatically. Changing the URL requires entering the API key again. Use **Refresh models** to check for new IDs or enter an ID manually when discovery is unavailable.

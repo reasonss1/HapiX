@@ -162,8 +162,11 @@ exit $testLoginExit
         Assert-Rejected { Test-Codex } 'Install the native'
         function Get-RunnerState { @{ startedWithMachineId = 'mine' } }
         function Invoke-Hub { $sourceState }
-        $sourceState = @{ active = $null }
+        $sourceState = @{ active = $null; sources = @() }
         Assert-True ((Show-CodexSourceStatus 'jwt' *>&1 | Out-String) -match 'No active') 'Missing source status'
+        $sourceState.sources = @(@{ id = 'saved' })
+        $notice = Show-CodexSourceStatus 'jwt' *>&1 | Out-String
+        Assert-True ($notice -match 'saved but inactive' -and $notice -match 'Sync to devices' -and $notice -match 'NEW Codex session') 'Missing instructions for saved sources'
         $sourceState = @{ active = @{version = 1}; devices = @(
             @{ id = 'other'; status = 'synced'; online = $true; supportsSync = $true }
             @{ id = 'mine'; status = 'pending'; online = $true; supportsSync = $true }

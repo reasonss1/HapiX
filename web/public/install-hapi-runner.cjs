@@ -432,9 +432,10 @@ function readAccessToken() {
 async function request(hub, path, body, jwt) {
     const response = await fetch(hub + path, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: body !== undefined
-            ? { 'Content-Type': 'application/json' }
-            : jwt ? { Authorization: `Bearer ${jwt}` } : undefined,
+        headers: {
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(5000)
@@ -854,25 +855,48 @@ async function installCodex(selected, env) {
     }
 }
 
+// Match the Runner's managedSource.ts binding. A previous Hub receipt can
+// outlive settings.json, or belong to a different local profile.
+function hasLocalCodexSource(settings, hub, machineId, active) {
+    const entry = settings.codexModelSource
+    if (!machineId || settings.machineId !== machineId || !settings.cliApiToken || !entry) return false
+    const scope = createHash('sha256').update(JSON.stringify([hub, settings.cliApiToken, machineId])).digest('hex')
+    const source = entry.config?.source
+    return entry.scope === scope && entry.config?.version === active.version && source?.id === active.sourceId
+        && typeof source?.apiKey === 'string' && source.apiKey.trim().length > 0
+}
+
 async function waitForCodexSource({ hub, jwt, accessToken, settingsPath }) {
     if (namespaceForToken(accessToken) !== 'default') return
     const { machineId } = await readSettings(settingsPath)
+    let retried = false
     const deadline = Date.now() + 40_000
     while (Date.now() < deadline) {
         const state = await request(hub, '/api/codex-sources', undefined, jwt).catch(() => null)
         if (state?.active === null) {
-            console.log('No Codex source has been synced on the Hub. This device will receive it when the owner syncs a source.')
+            console.warn(state.sources?.length
+                ? 'Runner connected. A Codex source is saved but inactive. No API key was sent.'
+                : 'Runner connected. No Hub Codex source is configured. No API key was sent.')
+            console.warn('To use a Hub key, open Settings > Codex model sources, choose Sync to devices and wait for Synced. Then start a NEW Codex session. No reinstall needed. Local Codex credentials still work.')
             return
         }
         const device = Array.isArray(state?.devices) ? state.devices.find(item => item.id === machineId) : undefined
-        if (state?.active && device?.online && device.supportsSync) {
-            if (device.status === 'synced') {
-                console.log('Codex source synced. New HapiX Codex sessions can use it now.')
+        if (state?.active && device?.online && device.supportsSync === false) {
+            throw new Error('Runner connected but does not support Codex source sync. Update the Runner from Devices.')
+        }
+        if (state?.active && device?.online && device.supportsSync && ['synced', 'failed'].includes(device.status)) {
+            if (device.status === 'synced' && hasLocalCodexSource(await readSettings(settingsPath), hub, machineId, state.active)) {
+                console.log('Codex source synced. API key saved for new HapiX Codex sessions. Start a new session to use it.')
                 return
             }
-            if (device.status === 'failed') {
-                throw new Error('HapiX and Codex are installed. The device could not save the Codex source. Retry from Codex model sources on the Hub.')
+            if (retried) {
+                throw new Error('Runner connected but could not confirm the local Codex API key. Check settings.json permissions and retry from Codex model sources on the Hub.')
             }
+            // Redeliver the already active source to this device only. Never
+            // activate a saved source or rotate the configuration for peers.
+            retried = true
+            await request(hub, '/api/codex-sources/devices/' + encodeURIComponent(machineId) + '/retry', {}, jwt)
+                .catch(() => null)
         }
         await delay(1000)
     }

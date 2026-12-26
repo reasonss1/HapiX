@@ -15,6 +15,13 @@ const createRunnerEnrollmentMock = vi.fn()
 const canCreateRunnerEnrollment = vi.fn()
 const copyToClipboardMock = vi.fn()
 const baseUrlMock = vi.fn()
+const namespaceMock = vi.fn()
+const getSourcesMock = vi.fn()
+
+vi.mock('@tanstack/react-router', async importOriginal => ({
+    ...await importOriginal<typeof import('@tanstack/react-router')>(),
+    Link: ({ to, children }: { to: string; children: string }) => <a href={to}>{children}</a>,
+}))
 
 vi.mock('@/lib/app-context', () => ({
     useAppContext: () => ({
@@ -22,8 +29,10 @@ vi.mock('@/lib/app-context', () => ({
             renameMachine: renameMachineMock,
             deleteMachine: deleteMachineMock,
             pingCarriers: pingCarriersMock,
+            getCodexSources: getSourcesMock,
         },
         baseUrl: baseUrlMock(),
+        token: 'header.' + btoa(JSON.stringify({ ns: namespaceMock() })) + '.signature',
         createRunnerEnrollment: canCreateRunnerEnrollment() ? createRunnerEnrollmentMock : undefined,
     }),
 }))
@@ -77,6 +86,8 @@ function startEditing(name: string) {
 describe('SettingsMachinesPage', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        namespaceMock.mockReturnValue('guest')
+        getSourcesMock.mockResolvedValue({ active: null, sources: [], devices: [] })
         window.localStorage.clear()
         window.localStorage.setItem('hapi-lang', 'en')
         renameMachineMock.mockResolvedValue(undefined)
@@ -90,6 +101,37 @@ describe('SettingsMachinesPage', () => {
 
     afterEach(() => {
         cleanup()
+    })
+
+    it('links the owner to activation when a saved source has never been synced', async () => {
+        namespaceMock.mockReturnValue('default')
+        window.localStorage.setItem('hapi-lang', 'zh-CN')
+        getSourcesMock.mockResolvedValue({ active: null, sources: [{ id: 'saved' }], devices: [] })
+        renderPage()
+        expect((await screen.findByText(/尚未启用/)).textContent).toContain('不会下发 API 密钥')
+        expect(screen.getByRole('link', { name: 'Codex 模型源' }).getAttribute('href')).toBe('/settings/codex-sources')
+        expect(createRunnerEnrollmentMock).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }))
+        await waitFor(() => expect(copyToClipboardMock).toHaveBeenCalledOnce())
+    })
+
+    it('shows the active source and only the matching device receipt', async () => {
+        namespaceMock.mockReturnValue('default')
+        getSourcesMock.mockResolvedValue({
+            active: { version: 1, sourceId: 's', name: 'Example', defaultModel: 'model-x' },
+            sources: [{ id: 's' }],
+            devices: [{ id: 'another', status: 'synced' }, { id: 'machine-1', status: 'pending' }],
+        })
+        renderPage()
+        expect(await screen.findByText(/Example.*model-x/)).toBeTruthy()
+        expect(screen.getByText(/Codex · Pending/)).toBeTruthy()
+        expect(screen.queryByText(/Codex · Synced/)).toBeNull()
+    })
+
+    it('does not request or display owner source status for a guest', () => {
+        renderPage()
+        expect(getSourcesMock).not.toHaveBeenCalled()
+        expect(screen.queryByText('Codex model sources')).toBeNull()
     })
 
     it('opens the localized installation instructions even when the device list is empty', async () => {
