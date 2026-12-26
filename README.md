@@ -1,21 +1,68 @@
 # HapiX
 
-HapiX 是一个可自托管的个人多 Agent 中台。在电脑或手机浏览器里，你可以查看多台设备上的编程会话，给正在工作的 Agent 补充要求，处理授权请求，跟踪长任务。
+HapiX 是一个可自托管的多设备 AI 编程中台。你可以在手机上把 Microsoft To Do 里的任务交给工作站上的 Codex，打开会话秘书看它跑到了哪一步，最后回到待办页验收成果。
 
-项目基于 [tiann/hapi](https://github.com/tiann/hapi) 独立维护。命令仍叫 `hapi`，默认数据目录仍是 `~/.hapi`。要使用本仓库的定制功能，请从 HapiX 源码构建。
+[本机快速开始](#在本机跑起来) · [接入其他设备](#接入其他设备) · [插件管理](#插件管理) · [待办工作台](#microsoft-to-do-工作台) · [会话秘书](#会话秘书) · [设备与模型](#设备与模型)
+
+<p align="center">
+  <a href="assets/readme/plugins.png"><img src="assets/readme/plugins.png" width="32%" alt="插件管理，按设备和 Agent 配置 MCP 服务与 Skills"></a>
+  <a href="assets/readme/tasks.png"><img src="assets/readme/tasks.png" width="32%" alt="Microsoft To Do 任务详情，查看关键结果、执行进度和协作角色"></a>
+  <a href="assets/readme/secretary.png"><img src="assets/readme/secretary.png" width="32%" alt="会话秘书，查看任务清单、执行时间线和即时答复"></a>
+</p>
+
+*从左到右依次是插件管理、待办工作台和会话秘书。截图使用示例数据，点击可放大。*
+
+HapiX 基于 [tiann/hapi](https://github.com/tiann/hapi) 独立维护，保留 `hapi` 命令和 `~/.hapi` 数据目录。网页版移除了上游原生 App 推广和赞助提示，仍可通过 [PWA](docs/guide/pwa.md) 添加到手机主屏幕。
+
+## 插件管理
+
+在 **设置 → 插件** 选择在线设备，再选择 **Codex** 或 **Claude Code**。你可以让工作站上的 Codex 使用本地浏览器工具，给另一台设备上的 Claude Code 配置项目文档服务。
+
+| 能力 | 怎么用 |
+| --- | --- |
+| MCP 服务 | 填写 Streamable HTTP 地址，或选择本地命令（stdio），逐行填写启动参数。已添加的服务可单独启用、停用或移除。 |
+| Skills | 查看设备上的可用 Skill，上传 `SKILL.md` 或根目录含该文件的整个文件夹。安装时保留配套脚本和资源，不覆盖同名目录。 |
+
+设备插件管理默认关闭。仅在可信 Runner 上设置 `HAPI_ENABLE_PLUGIN_MANAGEMENT=1` 并重启该 Runner。本地命令以设备账号运行，Skill 安装到该账号的原生目录。保存配置后，**新建会话**，请 Agent 列出工具并试一次只读查询，确认服务可用。
+
+[插件配置与排查](docs/guide/plugins.md) · [插件开发与接入示例](PLUGIN_DEVELOPMENT.md)
+
+## Microsoft To Do 工作台
+
+Hub [接入 Microsoft To Do](PLUGIN_DEVELOPMENT.md#在-hub-接入-microsoft-to-do) 后，点击会话列表顶部的 **待办**。以「修复重复导入」为例，一条任务可以这样交给 Agent 处理。
+
+1. **整理任务。** 给清单分组，把任务关联到 OKR 的关键结果，例如「重复记录数降至零」。
+2. **确认计划。** 点击「指派」，填写范围、步骤和验收标准。配置规划设备后，也可以预览将要发送的内容，让 Codex 起草计划。
+3. **分派工作。** 选定设备和工作目录，开始执行时会新建 Codex 会话。可把「开发」设为主责角色，把「测试」设为协作角色，分别查看进展。
+4. **验收成果。** 筛选「执行中」或「待确认」，在待办详情中把合适的回复设为成果，也能打开关联会话查看过程。可补充要求让 Agent 继续处理，或点击「确认完成」将完成状态写回 Microsoft To Do。
+
+Hub 只需配置一次连接器。同一命名空间内的新 Codex 和 Claude Code 会话及其子 Agent 可通过 `hapi-todo` **只读**查询清单、任务和详情。Microsoft 登录凭据留在 Hub，设备无需重复登录或开启插件管理。待办页写回完成状态需要连接器具有写权限。
 
 ## 会话秘书
 
-打开任意 Web 会话，点击右上角的 **会话秘书** 展开或收起右侧栏。可以直接点快捷问题，也可以输入「为什么还没回我？」
+在 Web 会话右上角点击 **会话秘书** 展开右侧栏。点快捷问题或直接输入问题，最新一次提问和答复会显示在输入框上方。
 
 | 想知道什么 | 在侧栏里看什么 |
 | --- | --- |
-| 做到哪了？ | 当前工具、计划项完成数、长任务进度，以及展示最近 6 条活动的执行时间线 |
-| 为什么没回复？ | 分开显示最近活动与上次文字回复的时间，提示已知的模型错误、外部等待或长时间无新动态 |
-| 需要我处理吗？ | 查看待回答的问题或待审批的操作，跳到会话里处理 |
-| 刚才的补充要求收到了吗？ | 查看最近一条消息是否还在排队、已交给助手，或暂时无法确认送达 |
+| 做到哪一步了？ | 当前工具、计划项完成数、长任务进度，以及最近 6 条活动的执行时间线 |
+| 为什么没回复？ | 最近活动与上次文字回复的时间，已知模型错误、外部等待或长时间没有新动态的提示 |
+| 需要我处理吗？ | 待回答的问题和待审批的操作，可跳到会话里处理 |
+| 刚才的补充要求收到了吗？ | 最近一条消息是否还在排队、已交给助手，或暂时无法确认送达 |
 
-秘书在浏览器里根据已同步的记录回答这四类问题，不调用额外模型，也不会把问题发给主会话。实时连接中断时会标明快照状态。没有新输出只能说明暂时看不到进展，无法据此判定任务已经卡死。
+秘书在浏览器里根据已同步的记录即时回答这四类问题，不调用额外模型，也不会把问题发给主会话。断线时会标明快照状态。没有新输出只能说明暂时看不到进展，无法据此判定任务已经卡死。
+
+## 设备与模型
+
+| 入口 | 可以做什么 |
+| --- | --- |
+| 设置 → 设备 | 查看在线、离线和仅保留会话记录的设备。设备详情显示资源使用情况、Runner 当前目录和已添加的工作目录。 |
+| 设备详情 → 三网 Ping | 从所选设备向广东移动、联通、电信的测试地址发起探测，比较延迟、抖动和丢包。 |
+| 设备详情 → Codex 更新 | 在支持的设备上检查和更新 Codex。新版本单独安装，新会话使用新版本，运行中的会话继续使用原版本。 |
+| 设置 → Codex 模型源 | Hub 所有者可按 API 源刷新模型列表、手填模型 ID、勾选多个模型并指定默认值。[同步后在新会话选模型](docs/guide/installation.md#select-codex-models)。 |
+
+**同步模型源前请核对设备范围。** 点击「同步到设备」会把配置和 API 密钥发给所有支持同步的受管设备，包括之后上线的设备。
+
+**清理退役设备时请核对会话记录。** 「删除设备及 Hub 历史」会永久清除这台设备关联的 Hub 会话和消息。设备上的原生历史文件会保留，共享连接令牌也仍然有效。
 
 ## 在本机跑起来
 
@@ -43,22 +90,16 @@ hapi runner status
 
 看到设备上线后，在网页中选择 **新建会话**，选设备、项目目录和 Agent。也可在项目目录直接运行 `hapi codex` 或 `hapi claude`。
 
-## 接入 Windows 设备
+## 接入其他设备
 
-先让 Windows 电脑能够通过可信的 HTTPS 地址访问你的 Hub。默认的本机地址只在 Hub 所在电脑上可用。
+让目标电脑通过可信的 HTTPS 地址访问 Hub。在 **设置 → 设备 → 一键安装 Runner** 选择系统，复制安装命令。一次性接入码有效期为 10 分钟，请勿转发命令。
 
-1. 在网页打开 **设置 → 设备 → 一键安装 Runner**，选择 **Windows**，检查中台连接并复制安装命令。
-2. 在允许访问的项目目录打开 Windows PowerShell，核对中台地址和目录后执行。一次性接入码有效期为 10 分钟，请勿转发命令。
-3. 保持 Runner 窗口打开，回到设备页确认在线。按需[导入本机历史](docs/guide/import-local-sessions.md)或新建会话。
+- **Linux**　进入允许访问的项目目录，用 Bash 执行安装命令。安装器会按需补齐 Node.js 和 Codex，并启动 Runner。
+- **Windows**　在项目目录打开 Windows PowerShell，核对中台地址和工作目录后执行命令。保持 Runner 窗口打开。可以先接入设备，再完成 Codex 登录。
 
-详见 [Windows 配对与诊断](docs/guide/installation.md#connect-windows-to-an-existing-hub) 和 [Hub 部署](docs/guide/deployment.md)。自建 Hub 要分发匹配的 Windows 定制版，需另行[构建并配置 Windows Runner](docs/guide/internal-releases.md)。
+设备上线后可以[导入本机历史](docs/guide/import-local-sessions.md)或新建会话。自建 Hub 要分发匹配的 Windows 定制版，需另行[构建并配置 Windows Runner](docs/guide/internal-releases.md)。
 
-## 常用工具
-
-- **设备与模型**　查看设备状态、管理工作目录、检查 Codex 更新。Hub 所有者可配置 [Codex 模型源](docs/guide/installation.md#select-codex-models)，同步前请确认接收密钥的设备。
-- **插件与待办**　在受信任的 Runner 上为 Codex、Claude Code 配置 [MCP 和 Skills](docs/guide/plugins.md)。接入 Microsoft To Do 后，可在待办页确认计划、指派会话并验收成果。
-- **会话与进程**　通过 [CLI](cli/README.md) 查看或联系其他会话。对于会在本轮结束后继续运行的任务，使用 [`hapi job run`](docs/guide/session-jobs.md) 上报进度。
-- **移动访问**　通过 [PWA](docs/guide/pwa.md) 将网页添加到主屏幕。原生客户端的构建说明见 [iOS](ios/README.md) 和 [Android](android/README.md)。
+[设备接入与诊断](docs/guide/installation.md#install-a-runner-from-the-hub) · [Hub 部署](docs/guide/deployment.md) · [跨会话协作](cli/README.md) · [用 `hapi job run` 跟踪后台进程](docs/guide/session-jobs.md)
 
 ## 开发与来源
 
