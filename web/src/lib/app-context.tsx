@@ -6,6 +6,7 @@ type AppContextValue = {
     token: string
     baseUrl: string
     titleSuggestionAvailable?: boolean
+    sessionStreamConnected?: boolean
     createRunnerEnrollment?: () => Promise<RunnerEnrollment>
 }
 
@@ -20,6 +21,10 @@ export function AppContextProvider(props: {
             {props.children}
         </AppContext.Provider>
     )
+}
+
+export function useSessionStreamConnected() {
+    return useContext(AppContext)?.sessionStreamConnected
 }
 
 export function useHubClock() {

@@ -1,0 +1,293 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { AttachedJob } from '@hapi/protocol'
+import { formatDuration } from '@/chat/presentation'
+import { buildSessionSecretary, isSecretaryQuiet, type SecretaryActivity } from '@/chat/sessionSecretary'
+import type { ChatBlock } from '@/chat/types'
+import { ArrowRightIcon, CloseIcon } from '@/components/icons'
+import { hasUrgentModelError } from '@/components/ModelErrorBanner'
+import { ChecklistList } from '@/components/ToolCard/checklist'
+import { Button } from '@/components/ui/button'
+import { useHubClock } from '@/lib/app-context'
+import { formatAttachedJobProgress, isAttachedJobStale } from '@/lib/attachedJob'
+import { getPendingRequestDetail, getPendingRequestStatusText } from '@/lib/pendingRequests'
+import { formatAbsoluteDateTime } from '@/lib/relativeTime'
+import { useTranslation } from '@/lib/use-translation'
+import type { DecryptedMessage, Session } from '@/types/api'
+
+type SessionSecretaryPanelProps = {
+    session: Session
+    blocks: readonly ChatBlock[]
+    messages: readonly DecryptedMessage[]
+    isLive: boolean
+    isConnected?: boolean
+    attachedJob?: AttachedJob | null
+    onOpenRequest?: (requestId: string) => void
+    onClose: () => void
+}
+
+const questions = ['progress', 'wait', 'action', 'delivery'] as const
+type Question = typeof questions[number] | 'unsupported'
+
+// Deliberately narrow. Never forward an unrecognized question to the main session.
+function identifyQuestion(text: string): Question {
+    if (/要我|我需要|我应该|我该|我能做|插手|介入|干预|审批|授权|待处理|需要处理|等我|need me|need.*(input|help)|should i|do i|approval|action|нуж|подтверд|от меня|対応|承認|必要/iu.test(text)) return 'action'
+    if (/回复|不理|不回|没回|没理|不说话|回我|reply|replied|ответ|返信|返事/iu.test(text)) return 'wait'
+    if (/收到|送达|排队|看到.*(消息|要求)|消息.*(到|看)|发出去|已读|deliver|receiv|queue|did .* (get|see)|достав|получ|очеред|届|配信|送信/iu.test(text)) return 'delivery'
+    if (/没动|没反应|没什么动静|响应|回应|卡|等多久|这么久|慢|延迟|停[滞了]|delay|wait|slow|stuck|задерж|завис|遅|止ま/iu.test(text)) return 'wait'
+    if (/进度|进展|情况|状态|在[做干忙]|做了什么|工作到|到哪|多久|活动|任务|progress|status|doing|how (far|long)|прогресс|ход|статус|делает|進捗|状態|状況/iu.test(text)) return 'progress'
+    return 'unsupported'
+}
+
+function relativeAge(at: number | null, now: number, formatter: Intl.RelativeTimeFormat) {
+    if (at === null) return '—'
+    const seconds = Math.max(0, Math.floor((now - at) / 1000))
+    if (seconds < 60) return formatter.format(-seconds, 'second')
+    if (seconds < 3600) return formatter.format(-Math.floor(seconds / 60), 'minute')
+    if (seconds < 86400) return formatter.format(-Math.floor(seconds / 3600), 'hour')
+    return formatter.format(-Math.floor(seconds / 86400), 'day')
+}
+
+function QuickQuestions({ answers }: { answers: Record<Question, string> }) {
+    const { t, locale } = useTranslation()
+    const [selected, setSelected] = useState<Question | null>(null)
+    const [query, setQuery] = useState('')
+    function ask() {
+        if (!query.trim()) return
+        setSelected(identifyQuestion(query.trim()))
+        setQuery('')
+    }
+
+    return (
+        <div className="@container max-h-[60%] shrink-0 space-y-2 overflow-y-auto overscroll-contain border-t border-[var(--app-border)] p-3">
+            {selected && (
+                <p role="status" className="max-h-28 overflow-y-auto rounded-xl bg-[var(--app-subtle-bg)] px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {answers[selected]}
+                </p>
+            )}
+            <div className={`grid grid-cols-2 gap-1.5 ${locale === 'zh-CN' ? '@min-[19rem]:grid-cols-4' : ''}`}>
+                {questions.map((key) => (
+                    <Button
+                        key={key}
+                        type="button"
+                        variant={key === selected ? 'default' : 'outline'}
+                        size="sm"
+                        className="h-auto min-h-8 whitespace-normal rounded-full px-1 py-1 text-xs"
+                        aria-pressed={key === selected}
+                        onClick={() => setSelected(key === selected ? null : key)}
+                    >
+                        {t(`session.secretary.question.${key}`)}
+                    </Button>
+                ))}
+            </div>
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--app-border)] py-1 pl-3 pr-1 focus-within:border-[var(--app-link)]">
+                <input
+                    className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-[var(--app-hint)] sm:text-sm"
+                    aria-label={t('session.secretary.ask')}
+                    placeholder={t('session.secretary.placeholder')}
+                    autoComplete="off"
+                    maxLength={240}
+                    value={query}
+                    onChange={(event) => setQuery(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Escape' && !event.nativeEvent.isComposing) return
+                        event.stopPropagation()
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                            event.preventDefault()
+                            ask()
+                        }
+                    }}
+                />
+                <Button type="button" size="sm" className="w-8 rounded-lg p-0" aria-label={t('session.secretary.ask')} disabled={!query.trim()} onClick={ask}>
+                    <ArrowRightIcon />
+                </Button>
+            </div>
+        </div>
+    )
+}
+
+function ActivityTimeline({ timeline, now }: { timeline: readonly SecretaryActivity[], now: number }) {
+    const { t, locale } = useTranslation()
+    const clock = useMemo(() => new Intl.DateTimeFormat(locale, {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }), [locale])
+    if (!timeline.length) return <p className="text-sm text-[var(--app-hint)]">{t('session.secretary.empty')}</p>
+
+    // All bars share a time axis. Point events and unknown durations get a single tick.
+    const rows = timeline.map((entry) => ({
+        entry,
+        start: entry.at - (entry.durationMs ?? 0),
+        end: entry.state === 'running' ? Math.max(now, entry.at) : entry.at
+    }))
+    const origin = Math.min(...rows.map(row => row.start))
+    const range = Math.max(1, Math.max(...rows.map(row => row.end)) - origin)
+    return (
+        <ol className="space-y-3">
+            {rows.map(({ entry, start, end }) => {
+                const label = entry.title || t(`session.secretary.${entry.kind}`)
+                const duration = entry.state === 'running' ? end - start : entry.durationMs
+                const status = entry.state === 'completed' ? t('session.summary.status.done')
+                    : entry.state === 'running' ? t('session.item.running')
+                    : entry.state === 'error' ? t('session.secretary.error')
+                    : entry.state === 'pending' ? t('session.status.subagent.waiting') : null
+                const color = entry.kind === 'retry' || entry.state === 'pending' ? 'text-[var(--app-badge-warning-text)]'
+                    : entry.state === 'error' ? 'text-[var(--app-badge-error-text)]'
+                    : entry.state === 'running' ? 'text-blue-500'
+                    : entry.state === 'completed' ? 'text-[var(--app-badge-success-text)]' : 'text-[var(--app-hint)]'
+                return (
+                    <li key={entry.id}>
+                        <div className="flex items-baseline gap-2 text-xs">
+                            <time className="shrink-0 tabular-nums text-[var(--app-hint)]" title={formatAbsoluteDateTime(entry.at) ?? undefined}>{clock.format(entry.at)}</time>
+                            <span className="min-w-0 flex-1 truncate font-medium" title={label}>{label}</span>
+                            {entry.kind === 'tool' && status && <span className={color}>{status}</span>}
+                            {duration !== null && <span className="shrink-0 tabular-nums">{formatDuration(duration)}</span>}
+                        </div>
+                        <div aria-hidden="true" className="relative mt-1.5 h-1 rounded-full bg-[var(--app-border)]">
+                            <span
+                                className={`absolute h-full min-w-1 rounded-full bg-current ${color}`}
+                                style={{
+                                    left: `min(${100 * (start - origin) / range}%, calc(100% - 0.25rem))`,
+                                    width: `${100 * (end - start) / range}%`
+                                }}
+                            />
+                        </div>
+                    </li>
+                )
+            })}
+        </ol>
+    )
+}
+
+export function SessionSecretaryPanel({
+    session, blocks, messages, isLive, isConnected = true, attachedJob, onClose, onOpenRequest
+}: SessionSecretaryPanelProps) {
+    const { t, locale } = useTranslation()
+    const formatter = useMemo(() => new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }), [locale])
+    // Keep the cached timeline offline, without extending open tools or surfacing stale requests.
+    const snapshot = useMemo(() => buildSessionSecretary({
+        session: isConnected ? session : { ...session, active: false }, blocks, messages, isLive
+    }), [session, blocks, messages, isLive, isConnected])
+    const { pending, turnStartedAt, lastWorkAt, lastReplyAt, timeline, runningTool, delivery } = snapshot
+    const clock = useHubClock()
+    const [now, setNow] = useState(() => clock?.now() ?? Date.now())
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(clock?.now() ?? Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [clock])
+
+    const job = isConnected && attachedJob?.status === 'running' ? attachedJob : null
+    const staleJob = job && isAttachedJobStale(job, now)
+    const jobInfo = job && [job.label, formatAttachedJobProgress(job, now, {
+        left: t('session.item.attachedJob.left'),
+        running: t('session.item.attachedJob.running'),
+        noHeartbeat: t('session.item.attachedJob.noHeartbeat')
+    })].join(' · ')
+    const state = job && (snapshot.state === 'inactive' || snapshot.state === 'idle') ? 'background' : snapshot.state
+    const tasks = session.todos ?? []
+    const completed = tasks.filter(task => task.status === 'completed').length
+    const current = tasks.find(task => task.status === 'in_progress')?.content
+    const progress = tasks.length ? `${t('session.status.tasks')} ${completed}/${tasks.length}` : null
+    const error = session.metadata?.lastModelError
+    const modelError = isConnected && error && !error.supersededByUserTurn && hasUrgentModelError(session.metadata)
+        ? t('session.modelError.banner.title', { kind: error.kind }) : null
+    const quiet = !modelError && !job && isSecretaryQuiet(snapshot, now)
+    const request = getPendingRequestStatusText(pending, t)
+    const label = request ?? modelError ?? (!isConnected ? t('session.secretary.snapshot')
+        : quiet || (staleJob && state === 'background') ? t('session.secretary.quiet')
+        : state === 'working' ? t('session.item.running')
+        : state === 'background' ? t('session.item.background')
+        : t(`session.secretary.${state}`))
+    const detail = state === 'external' ? session.metadata?.waiting?.reason
+        : runningTool || (state === 'working' ? current : null)
+    const tone = modelError ? 'text-[var(--app-badge-error-text)]'
+        : request || quiet || staleJob || state === 'external' ? 'text-[var(--app-badge-warning-text)]'
+        : state === 'working' || state === 'background' ? 'text-[var(--app-badge-success-text)]'
+        : 'text-[var(--app-hint)]'
+    const summary = [label, detail, jobInfo].filter(Boolean).join(' · ')
+    const activity = lastWorkAt && !detail ? `${t('session.secretary.lastWork')} ${relativeAge(lastWorkAt, now, formatter)}` : null
+    const times = [[t('session.secretary.lastWork'), lastWorkAt], [t('session.secretary.lastReply'), lastReplyAt]] as const
+    const reason = request ? [request, getPendingRequestDetail(pending[0]).text].join(' · ')
+        : modelError ? modelError
+        : quiet ? t('session.secretary.quietHint')
+        : state === 'inactive' ? t('session.inactive.disconnected')
+        : state === 'idle' ? t('session.secretary.idleHint')
+        : state === 'external' || state === 'background' ? summary
+        : [runningTool, t('session.secretary.workingHint')].filter(Boolean).join(' · ')
+    const replyAge = lastReplyAt ? `${t('session.secretary.lastReply')} ${relativeAge(lastReplyAt, now, formatter)}` : null
+    const history = !isConnected ? t('session.secretary.offline') : !isLive ? t('session.secretary.history') : null
+    const deliveryLabel = t(`session.secretary.delivery.${delivery ?? 'indeterminate'}`)
+    const answers = {
+        progress: [summary, progress, activity, history].filter(Boolean).join(' · '),
+        wait: history ?? [reason, replyAge,
+            (delivery === 'failed' || delivery === 'queued' || delivery === 'scheduled') && deliveryLabel
+        ].filter(Boolean).join(' · '),
+        action: request || modelError ? reason : history ?? (delivery === 'failed' ? deliveryLabel : t('session.secretary.noRequests')),
+        delivery: [history, isLive && deliveryLabel].filter(Boolean).join(' '),
+        unsupported: t('session.secretary.unsupported')
+    }
+
+    return (
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--app-bg)] text-[var(--app-fg)]">
+            <header className="flex shrink-0 items-center justify-between border-b border-[var(--app-border)] py-2 pl-4 pr-2">
+                <h2 className="text-sm font-semibold">{t('session.secretary.title')}</h2>
+                <button type="button" className="grid h-9 w-9 place-items-center rounded-lg text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)]" onClick={onClose} aria-label={t('button.close')}>
+                    <CloseIcon className="h-4 w-4" />
+                </button>
+            </header>
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]">
+                <section className="space-y-3 rounded-xl bg-[var(--app-subtle-bg)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className={`flex items-center gap-2 text-sm font-semibold ${tone}`}>
+                            <span className="h-2 w-2 rounded-full bg-current" aria-hidden="true" />
+                            {label}
+                        </h3>
+                        {turnStartedAt != null && <span className="text-xs tabular-nums">{t('session.secretary.turn', { time: formatDuration(Math.max(0, now - turnStartedAt)) })}</span>}
+                    </div>
+                    {detail && <p className="line-clamp-2 text-sm" title={detail}>{detail}</p>}
+                    {jobInfo && <p className="text-sm tabular-nums">{jobInfo}</p>}
+                    {quiet && <p className="text-xs">{t('session.secretary.quietHint')}</p>}
+                    {history && <p className="text-xs text-[var(--app-hint)]">{history}</p>}
+                    {isLive && (
+                        <dl className="grid grid-cols-2 gap-3 border-t border-[var(--app-border)] pt-3">
+                            {times.map(([name, stamp]) => (
+                                <div key={name}>
+                                    <dt className="text-xs text-[var(--app-hint)]">{name}</dt>
+                                    <dd className="mt-0.5 text-sm font-medium tabular-nums" title={stamp ? formatAbsoluteDateTime(stamp) ?? undefined : undefined}>
+                                        {relativeAge(stamp, now, formatter)}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    )}
+                    {pending.map(item => {
+                        const { text } = getPendingRequestDetail(item)
+                        return (
+                            <button type="button" key={item.id} disabled={!onOpenRequest} onClick={() => onOpenRequest?.(item.id)}
+                                className="flex w-full items-center gap-2 rounded-lg bg-[var(--app-badge-warning-bg)] p-2 text-left text-sm">
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-semibold">{t(item.kind === 'input' ? 'misc.inputRequired' : 'misc.permissionRequired')}</span>
+                                    <span className="line-clamp-2" title={text}>{text}</span>
+                                </span>
+                                {onOpenRequest && <ArrowRightIcon />}
+                            </button>
+                        )
+                    })}
+                </section>
+                {progress && (
+                    <details open={tasks.length <= 5}>
+                        <summary className="cursor-pointer text-sm font-semibold">{progress}</summary>
+                        <div className="mt-2">
+                            <ChecklistList items={tasks.map(task => ({ text: task.content, status: task.status }))} />
+                        </div>
+                    </details>
+                )}
+                {isLive && (
+                    <section>
+                        <h3 className="mb-3 text-sm font-semibold">{t('session.secretary.timeline')}</h3>
+                        <ActivityTimeline timeline={timeline} now={now} />
+                    </section>
+                )}
+            </div>
+            <QuickQuestions key={session.id} answers={answers} />
+        </div>
+    )
+}

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { NativeAppPromoButton, NativeAppPromoSheet } from '@/components/NativeAppPromo'
 import { useQueryClient } from '@tanstack/react-query'
 import {
     Outlet,
@@ -305,8 +304,7 @@ function SessionsPage() {
     }, [router, setIsSidebarVisible, sidebarHidden])
 
     return (
-        <>
-            <div className="flex h-full min-h-0">
+        <div className="flex h-full min-h-0">
             <div
                 // min-w-0: without it, shrink-0 toolbar icons inflate the flex
                 // item's min-content past --sidebar-w and the shed never sees a
@@ -394,11 +392,6 @@ function SessionsPage() {
             ) : null}
 
             <div className={`${isSessionsIndex ? 'hidden split:flex' : 'flex'} relative min-w-0 flex-1 flex-col bg-[var(--app-bg)]`}>
-                {isSessionsIndex ? (
-                    <div className="absolute right-3 top-[calc(var(--route-safe-area-top,env(safe-area-inset-top))+0.75rem)] z-10 hidden split:block">
-                        <NativeAppPromoButton />
-                    </div>
-                ) : null}
                 {!shouldShowSidebar ? (
                     <SidebarShowButton
                         showLabel={t('session.sidebar.show')}
@@ -409,9 +402,7 @@ function SessionsPage() {
                     <Outlet />
                 </div>
             </div>
-            </div>
-            <NativeAppPromoSheet enabled={isSessionsIndex} />
-        </>
+        </div>
     )
 }
 

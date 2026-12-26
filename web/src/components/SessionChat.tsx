@@ -1,6 +1,8 @@
 import { useSessionFilesPanel } from '@/components/SessionFilesPanel'
 import { BranchConversationDialog } from '@/components/BranchConversationDialog'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSessionStreamConnected } from '@/lib/app-context'
+import { SessionSecretaryPanel } from '@/components/SessionSecretaryPanel'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -843,6 +845,31 @@ function SessionChatInner(props: SessionChatProps) {
         text: '',
         attachments: [],
     })
+    const [secretaryOpen, setSecretaryOpen] = useState(false)
+    const secretaryId = useId()
+    const secretaryButton = useRef<HTMLButtonElement>(null)
+    const secretaryPanel = useRef<HTMLElement>(null)
+    const bodyRef = useRef<HTMLDivElement>(null)
+    const [compact, setCompact] = useState(false)
+    const sessionStreamConnected = useSessionStreamConnected()
+    const closeSecretary = useCallback(() => {
+        setSecretaryOpen(false)
+        secretaryButton.current?.focus({ preventScroll: true })
+    }, [])
+
+    // The session list and file browser can both resize independently of the window.
+    useLayoutEffect(() => {
+        const body = bodyRef.current
+        if (!secretaryOpen || !body) return
+        secretaryPanel.current?.focus({ preventScroll: true })
+        const measure = () => setCompact(body.clientWidth < 840)
+        measure()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(body)
+        return () => observer.disconnect()
+    }, [secretaryOpen])
+
     const [outlineOpen, setOutlineOpen] = useState(props.initialOutlineOpen ?? false)
     const [terminalVisible, setTerminalVisible] = useState(false)
     const pendingRequestSequenceRef = useRef(0)
@@ -858,12 +885,14 @@ function SessionChatInner(props: SessionChatProps) {
         if (!props.initialOutlineOpen) {
             return
         }
+        setSecretaryOpen(false)
         setOutlineOpen(true)
         props.onInitialOutlineConsumed?.()
     }, [props.initialOutlineOpen, props.onInitialOutlineConsumed])
 
     useEffect(() => {
         if (!props.initialPendingRequestId) return
+        setSecretaryOpen(false)
         setLivePendingRequestId(props.initialPendingRequestId)
         pendingRequestSequenceRef.current += 1
         setPendingRequestNavigation({
@@ -2133,6 +2162,7 @@ function SessionChatInner(props: SessionChatProps) {
     const filesPanelOpen = filesPanel?.open ?? false
     const closeFilesPanel = filesPanel?.close
     const handleToggleFiles = useCallback(() => {
+        setSecretaryOpen(false)
         if (filesPanelOpen && closeFilesPanel) {
             closeFilesPanel()
             return
@@ -2145,6 +2175,7 @@ function SessionChatInner(props: SessionChatProps) {
     }, [closeFilesPanel, filesPanelOpen, navigate, props.session.id])
 
     const handleToggleOutline = useCallback(() => {
+        setSecretaryOpen(false)
         setOutlineOpen((open) => !open)
     }, [])
 
@@ -2325,40 +2356,54 @@ function SessionChatInner(props: SessionChatProps) {
         pendingSendIntentRef,
     })
 
-    return (
-        <div className="flex h-full min-h-0 flex-col">
-            <SessionHeader
-                session={props.session}
-                serviceTier={effectiveCodexServiceTier}
-                onBack={props.onBack}
-                onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
-                filesActive={filesPanelOpen}
-                onToggleOutline={handleToggleOutline}
-                outlineActive={outlineOpen}
-                onToggleConciseView={() => setConciseChatMode(!conciseChatMode)}
-                conciseViewActive={conciseChatMode}
-                onToggleTerminal={canViewAgentTerminal ? () => setTerminalVisible(v => !v) : undefined}
-                terminalActive={terminalVisible}
-                api={props.api}
-                titleSuggestionAvailable={props.titleSuggestionAvailable}
-                canReopen={inactiveCanResume}
-                reopenDisabledReason={props.reopenDisabledReason}
-                reopenHint={props.reopenHint}
-                onSessionDeleted={props.onBack}
-                onSessionReopened={async (newSessionId) => {
-                    await transferComposerDraftThenNavigate(
-                        props.session.id,
-                        newSessionId,
-                        () => navigate({
-                            to: '/sessions/$sessionId',
-                            params: { sessionId: newSessionId },
-                            replace: true,
-                            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
-                        }),
-                    )
-                }}
-            />
-
+    const header = (
+        <SessionHeader
+            session={props.session}
+            serviceTier={effectiveCodexServiceTier}
+            onBack={props.onBack}
+            onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
+            filesActive={filesPanelOpen}
+            secretary={{
+                panelId: secretaryId,
+                buttonRef: secretaryButton,
+                open: secretaryOpen,
+                onToggle: () => {
+                    if (!secretaryOpen) {
+                        setOutlineOpen(false)
+                        if (filesPanelOpen) closeFilesPanel?.()
+                    }
+                    setSecretaryOpen(!secretaryOpen)
+                },
+            }}
+            onToggleOutline={handleToggleOutline}
+            outlineActive={outlineOpen}
+            onToggleConciseView={() => setConciseChatMode(!conciseChatMode)}
+            conciseViewActive={conciseChatMode}
+            onToggleTerminal={canViewAgentTerminal ? () => setTerminalVisible(v => !v) : undefined}
+            terminalActive={terminalVisible}
+            api={props.api}
+            titleSuggestionAvailable={props.titleSuggestionAvailable}
+            canReopen={inactiveCanResume}
+            reopenDisabledReason={props.reopenDisabledReason}
+            reopenHint={props.reopenHint}
+            onSessionDeleted={props.onBack}
+            onSessionReopened={async (newSessionId) => {
+                await transferComposerDraftThenNavigate(
+                    props.session.id,
+                    newSessionId,
+                    () => navigate({
+                        to: '/sessions/$sessionId',
+                        params: { sessionId: newSessionId },
+                        replace: true,
+                        ...PRESERVE_SESSION_SIDEBAR_SCROLL,
+                    }),
+                )
+            }}
+        />
+    )
+    const overlay = secretaryOpen && compact
+    const chat = (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={overlay}>
             <CursorMigrationBanner metadata={props.session.metadata} />
 
             {sessionStatus ? <SessionStatusPanel data={sessionStatus} /> : null}
@@ -2506,7 +2551,7 @@ function SessionChatInner(props: SessionChatProps) {
                         assistantForkPoints={assistantForkPoints}
                         onViewModeChange={props.onViewModeChange}
                         onJumpToTail={props.onJumpToTail}
-                        readThroughRevision={!terminalVisible && props.viewMode === 'tail' ? props.readThroughRevision : undefined}
+                        readThroughRevision={!overlay && !terminalVisible && props.viewMode === 'tail' ? props.readThroughRevision : undefined}
                         isSyncingTail={props.isSyncingTail}
                         isCatchingUpFromCache={props.isCatchingUpFromCache}
                         cachedTailFirstFrame={props.cachedTailFirstFrame}
@@ -2883,6 +2928,53 @@ function SessionChatInner(props: SessionChatProps) {
                 isPending={false}
                 onConfirm={async () => onRewindForkFallback()}
             />
+        </div>
+    )
+
+    return (
+        <div className="flex h-full min-h-0 flex-col">
+            {header}
+            <div ref={bodyRef} className="relative flex min-h-0 flex-1">
+                {chat}
+                {overlay && (
+                    <div aria-hidden="true" className="absolute inset-0 z-30 bg-black/20" onClick={closeSecretary} />
+                )}
+                {secretaryOpen && (
+                    <aside
+                        id={secretaryId}
+                        data-secretary-overlay={overlay || undefined}
+                        ref={secretaryPanel}
+                        tabIndex={-1}
+                        aria-label={t('session.secretary.title')}
+                        className={`min-h-0 w-[22rem] shrink-0 border-l border-[var(--app-border)] outline-none ${
+                            overlay ? 'absolute inset-y-0 right-0 z-30 max-w-[94%] shadow-xl' : ''
+                        }`}
+                        onKeyDownCapture={event => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                            event.preventDefault()
+                            event.stopPropagation()
+                            closeSecretary()
+                        }}
+                    >
+                        <SessionSecretaryPanel
+                            attachedJob={allSessions.find(s => s.id === props.session.id)?.attachedJob}
+                            session={props.session}
+                            messages={props.messages}
+                            blocks={reconciled.blocks}
+                            isConnected={sessionStreamConnected !== false}
+                            isLive={props.viewMode === 'tail'
+                                && !props.isSyncingTail && !props.isCatchingUpFromCache
+                                && !props.hasMoreNewerMessages && !props.messagesWarning}
+                            onClose={closeSecretary}
+                            onOpenRequest={requestId => {
+                                setSecretaryOpen(false)
+                                setTerminalVisible(false)
+                                locatePendingRequest(requestId)
+                            }}
+                        />
+                    </aside>
+                )}
+            </div>
         </div>
     )
 }

@@ -969,3 +969,8 @@ html[data-theme="oled"] .shiki span:not([data-line-number]) {
     transition: none;
   }
 }
+
+/* On narrow screens the composer is inert, but its first-use tips are portaled to body. */
+body:has([data-secretary-overlay]) > [data-fue-callout] {
+    display: none;
+}

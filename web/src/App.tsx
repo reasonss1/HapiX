@@ -587,6 +587,7 @@ function AppInner() {
     return (
         <AppContextProvider value={{
             api, token, baseUrl, titleSuggestionAvailable,
+            sessionStreamConnected: sessionSubscriptionId !== null,
             createRunnerEnrollment: authSource.type === 'accessToken'
                 ? () => api.createRunnerEnrollment(authSource.token)
                 : undefined,

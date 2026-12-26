@@ -1,6 +1,5 @@
 import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { NativeAppPromoButton } from '@/components/NativeAppPromo'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
@@ -176,6 +175,12 @@ export function SessionHeader(props: {
     onBack: () => void
     onToggleFiles?: () => void
     filesActive?: boolean
+    secretary?: {
+        panelId: string
+        open: boolean
+        onToggle: () => void
+        buttonRef: React.Ref<HTMLButtonElement>
+    }
     onToggleOutline?: () => void
     outlineActive?: boolean
     onToggleConciseView?: () => void
@@ -443,7 +448,7 @@ export function SessionHeader(props: {
     return (
         <>
             <div className="bg-[var(--app-bg)] pt-[var(--route-safe-area-top,env(safe-area-inset-top))]">
-                <div className="mx-auto w-full max-w-content flex items-center gap-2 p-3">
+                <div className="mx-auto w-full max-w-content flex items-center gap-0.5 px-2 py-3 sm:gap-2 sm:px-3">
                     {/* Back button */}
                     <button
                         type="button"
@@ -587,7 +592,23 @@ export function SessionHeader(props: {
                         </button>
                     ) : null}
 
-                    <NativeAppPromoButton className="hidden split:block" />
+                    {props.secretary ? (
+                        <button
+                            type="button"
+                            ref={props.secretary.buttonRef}
+                            onClick={props.secretary.onToggle}
+                            className={headerToggleClass(props.secretary.open)}
+                            title={t('session.secretary.title')}
+                            aria-label={t('session.secretary.title')}
+                            aria-expanded={props.secretary.open}
+                            aria-controls={props.secretary.open ? props.secretary.panelId : undefined}
+                        >
+                            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="4" y="7" width="16" height="13" rx="4" />
+                                <path d="M9 3h3v4M2 12v3m20-3v3M9 12v2m6-2v2" />
+                            </svg>
+                        </button>
+                    ) : null}
 
                     <button
                         type="button"

@@ -91,6 +91,13 @@ The Hub persists and enforces the lock across clients, restarts, and resume.
 ### Chat interface (`src/components/SessionChat.tsx`)
 
 - Message thread with infinite scroll.
+- The robot button at the top right toggles the session assistant. It displays
+  recent activity, reply times, the reported plan and outstanding requests.
+  Four local shortcuts and a keyword input query progress, delays, pending
+  actions and message delivery without calling a model or sending a chat message.
+  A disconnected stream shows a snapshot. History views omit live activity
+  estimates. Three minutes without a visible update during a timed turn is
+  flagged only when there is no known running tool or background job.
 - Concise view (header toggle or `/settings/chat`, per device): shows only user input and each round's final reply (`src/chat/conciseView.ts`). Permission requests, questions, plan proposals, user shell commands, and errors stay visible; the full thread returns while a search target is active.
 - Composer for sending messages.
 - Composer send shortcut: Alt+S (independent of the Enter behavior setting).

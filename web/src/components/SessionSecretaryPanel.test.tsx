@@ -1,0 +1,176 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChatBlock } from '@/chat/types'
+import { AppContextProvider } from '@/lib/app-context'
+import { HubClock } from '@/lib/hubClock'
+import { I18nProvider } from '@/lib/i18n-context'
+import type { ApiClient } from '@/api/client'
+import type { DecryptedMessage, Session } from '@/types/api'
+import { SessionSecretaryPanel } from './SessionSecretaryPanel'
+
+const now = Date.UTC(2026, 11, 1)
+const session: Session = {
+    id: 's', namespace: 'default', seq: 1, createdAt: now - 60_000, updatedAt: now,
+    active: true, activeAt: now, thinking: true, thinkingAt: now, activeTurnStartedAt: now - 30_000,
+    metadata: null, metadataVersion: 0, agentState: null, agentStateVersion: 0,
+    model: null, modelReasoningEffort: null, effort: null, serviceTier: null
+}
+const message: DecryptedMessage = {
+    id: 'u', seq: 1, localId: null, createdAt: now - 1_000, content: { role: 'user' }, invokedAt: null
+}
+const blocks: ChatBlock[] = [
+    { kind: 'agent-text', text: 'Starting', id: 'reply', createdAt: now - 20_000, localId: null },
+    {
+        kind: 'tool-call', id: 'task', localId: null, createdAt: now - 5_000, children: [],
+        tool: {
+            id: 'task', name: 'Test', state: 'running', input: {}, createdAt: now - 5_000, startedAt: now - 5_000,
+            completedAt: null, execStartedAt: null, execCompletedAt: null, description: null
+        }
+    }
+]
+
+afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    localStorage.removeItem('hapi-lang')
+})
+
+describe('SessionSecretaryPanel', () => {
+    it('shows measured activity and plan counts, using hub time despite local clock skew', () => {
+        vi.useFakeTimers()
+        const hubClock = new HubClock()
+        hubClock.observe(now)
+        const planned: Session = { ...session, todos: [
+            { id: '1', content: 'Read', priority: 'medium', status: 'completed' },
+            { id: '2', content: 'Run tests', priority: 'medium', status: 'in_progress' }
+        ] }
+        render(
+            <AppContextProvider value={{ api: { hubClock } as ApiClient, token: '', baseUrl: '' }}>
+                <I18nProvider>
+                    <SessionSecretaryPanel session={planned} blocks={blocks} messages={[]} isLive onClose={vi.fn()} />
+                </I18nProvider>
+            </AppContextProvider>
+        )
+        expect(screen.getByText('Tasks 1/2')).toBeInTheDocument()
+        expect(screen.getByText('Last reply').nextElementSibling).toHaveTextContent('20 sec. ago')
+        expect(screen.getByText('Last activity').nextElementSibling).toHaveTextContent('5 sec. ago')
+        expect(screen.getByText('5.0s')).toBeInTheDocument()
+        const bar = screen.getByText('5.0s').parentElement?.nextElementSibling?.firstElementChild
+        expect(bar).toHaveStyle({ width: '25%' })
+        act(() => vi.advanceTimersByTime(1_000))
+        expect(screen.getByText('6.0s')).toBeInTheDocument()
+    })
+
+    it('answers immediately, ignores IME confirmation, and never sends keys to the main chat', () => {
+        vi.useFakeTimers().setSystemTime(now)
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const onKeyDown = vi.fn()
+        const view = (latest: DecryptedMessage) => (
+            <I18nProvider>
+                <div onKeyDown={onKeyDown}>
+                    <SessionSecretaryPanel session={session} blocks={[]} messages={[latest]} isLive onClose={vi.fn()} />
+                </div>
+            </I18nProvider>
+        )
+        const { rerender } = render(view(message))
+        const input = screen.getByRole('textbox')
+        fireEvent.change(input, { target: { value: '我的消息收到了吗？' } })
+        fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+        expect(screen.queryByRole('status')).toBeNull()
+        fireEvent.keyDown(input, { key: 'Enter' })
+        expect(screen.getByRole('status')).toHaveTextContent('仍在排队')
+        rerender(view({ ...message, invokedAt: now }))
+        expect(screen.getByRole('status')).toHaveTextContent('已交给助手')
+        fireEvent.change(input, { target: { value: '为什么不理我' } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        expect(screen.getByRole('status')).toHaveTextContent('回复延迟')
+        fireEvent.change(input, { target: { value: '换个模型' } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+        expect(screen.getByRole('status')).toHaveTextContent('我可以查进度')
+        expect(onKeyDown).not.toHaveBeenCalled()
+    })
+
+    it('explains a reported model error without exposing the raw log or retaining recovered errors', () => {
+        const view = (recovered: boolean) => (
+            <I18nProvider>
+                <SessionSecretaryPanel session={{ ...session, metadata: {
+                    host: 'test', path: '/', lastModelError: {
+                        kind: 'timeout', transient: true, atTs: now, rawSnippet: 'private log',
+                        eventId: 'err', priorAssistantClaimsDone: false, bridgedForEventId: recovered ? 'err' : undefined
+                    }
+                } }} blocks={[]} messages={[]} isLive onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        const { rerender } = render(view(false))
+        fireEvent.click(screen.getByRole('button', { name: 'Why no reply?' }))
+        expect(screen.getByRole('status')).toHaveTextContent('timeout')
+        expect(screen.queryByText(/private log/)).toBeNull()
+        rerender(view(true))
+        expect(screen.getByRole('status')).not.toHaveTextContent('timeout')
+    })
+
+    it('navigates to the requested approval without acting on it', () => {
+        const onClose = vi.fn()
+        const onOpenRequest = vi.fn()
+        const waiting = { ...session, agentState: { requests: {
+            r1: { tool: 'Bash', arguments: { command: 'test.sh' }, createdAt: now }
+        } } }
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel session={waiting} blocks={[]} messages={[]} isLive onClose={onClose} onOpenRequest={onOpenRequest} />
+            </I18nProvider>
+        )
+        fireEvent.click(screen.getByRole('button', { name: 'Need me?' }))
+        expect(screen.getByRole('status')).toHaveTextContent('Approval required')
+        expect(onOpenRequest).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: /test.sh/ }))
+        expect(onOpenRequest).toHaveBeenCalledWith('r1')
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+        expect(onClose).toHaveBeenCalledOnce()
+    })
+
+    it('shows the last known timeline and delivery offline without extending a live tool', () => {
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel session={session} blocks={blocks} messages={[message]} isLive isConnected={false} onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        expect(screen.getByText('Cached session')).toBeInTheDocument()
+        expect(screen.getByText('Test')).toBeInTheDocument()
+        expect(screen.queryByText('Running')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Delivered?' }))
+        expect(screen.getByRole('status')).toHaveTextContent('Live updates disconnected')
+        expect(screen.getByRole('status')).toHaveTextContent('queued')
+    })
+
+    it('includes a background job even when the agent has gone idle', () => {
+        vi.useFakeTimers().setSystemTime(now)
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel
+                    session={{ ...session, thinking: false, active: false }}
+                    blocks={[]} messages={[]} isLive onClose={vi.fn()}
+                    attachedJob={{
+                        key: 'j', label: 'Import', status: 'running', heartbeatAt: now,
+                        startedAt: now - 90_000, updatedAt: now, done: 1, total: 10
+                    }}
+                />
+            </I18nProvider>
+        )
+        expect(screen.getByText('Background tasks running')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Progress?' }))
+        expect(screen.getByRole('status')).toHaveTextContent('Import · 10% · 1/10 · 1m')
+    })
+
+    it('does not present partial records as current or fabricate plan progress', () => {
+        render(
+            <I18nProvider>
+                <SessionSecretaryPanel session={session} blocks={blocks} messages={[message]} isLive={false} onClose={vi.fn()} />
+            </I18nProvider>
+        )
+        expect(screen.queryByText('Test')).toBeNull()
+        expect(screen.queryByText(/Tasks/)).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Delivered?' }))
+        expect(screen.getByRole('status')).toHaveTextContent('wait for sync')
+    })
+})

@@ -329,3 +329,37 @@ test('preserves the actionable Telegram-disabled diagnostic', async ({ page }) =
     expect(authOrigins.every(value => value === origin)).toBe(true)
     expect(authPayloads.every(value => value.initData === 'fixture-telegram' && !('accessToken' in value))).toBe(true)
 })
+
+test('session assistant answers locally with the Hub unavailable and leaves the chat intact', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('hapi-lang', 'zh-CN'))
+    await page.goto('/sessions/network-chat-A')
+    await expect(page.getByText('Cached message A', { exact: true })).toBeVisible({ timeout: 15000 })
+    const toggle = page.getByRole('button', { name: '会话秘书', exact: true })
+    const panel = page.getByRole('complementary', { name: '会话秘书' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel.getByText('执行时间线')).toBeVisible()
+    const sent: string[] = []
+    page.on('request', req => {
+        if (req.method() === 'POST' && req.url().includes('/messages')) sent.push(req.url())
+    })
+    const input = panel.getByRole('textbox')
+    await input.fill('消息收到了吗？')
+    await input.press('Enter')
+    await expect(panel.getByRole('status')).toContainText('已交给助手')
+    await input.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(toggle).toBeFocused()
+
+    mode = 'unavailable'
+    disconnect()
+    await page.setViewportSize({ width: 375, height: 812 })
+    await toggle.click()
+    await panel.getByRole('button', { name: '进度如何？' }).click()
+    await expect(panel.getByRole('status')).toContainText('上次同步')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await toggle.click()
+    await expect(panel).toHaveCount(0)
+    await expect(page.getByText('Cached message A', { exact: true })).toBeVisible()
+    expect(sent).toEqual([])
+})
