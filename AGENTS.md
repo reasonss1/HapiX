@@ -5,6 +5,7 @@ CLI wraps agents → hub (Socket.IO) → web/native clients (REST + SSE).
 
 ## HapiX development
 
+- Maintain HapiX by default. Keep private configuration, databases, backups and real device or session data out of commits. Install the local checks with `bun run privacy:install` after a fresh checkout or guard update. Follow [the privacy checks](CONTRIBUTING.md#protect-local-data-before-publishing) and fix findings before committing or pushing.
 - The publishing remote is `origin` at `https://github.com/reasonss1/HapiX.git`. Use `main` for the deployed line and `dev` for integration. The old `reasonss1/hapi` fork is historical.
 - The `upstream` branch records the last reviewed HAPI baseline. Fetch from `tiann/hapi` through a read-only remote. Review changes on a temporary branch before integrating them through `dev`. Keep upstream release workflows, promotions and sponsorship links out of the distribution.
 - Use HapiX for user-facing branding. Keep the `hapi` command, `~/.hapi`, `HAPI_*` settings, service names, storage keys, API contracts and upstream license notices compatible. Web icons are maintained in `web/public`.

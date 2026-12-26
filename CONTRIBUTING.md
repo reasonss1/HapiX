@@ -4,6 +4,22 @@ HapiX is maintained at [reasonss1/HapiX](https://github.com/reasonss1/HapiX). St
 
 Preserve the `hapi` CLI, settings paths and API compatibility. When porting upstream changes, review the Web UI and workflows for promotions, third-party publishing and deployment changes. Run `bun run test:web -- src/lib/noUpstreamPromotions.test.ts` after integration.
 
+## Protect local data before publishing
+
+Use Git and Python 3.9+ on development machines. The root `bun install` normally installs local privacy checks. If you disabled install scripts, or after updating the checks, run `bun run privacy:install`. The installer keeps existing hooks intact and warns about a custom `core.hooksPath`. For an existing hook manager, chain `python3 -I -B scripts/privacy_guard.py` with the matching argument below and propagate any nonzero exit. The push check needs the original Git input on stdin.
+
+| Git hook | Arguments | Checked data |
+| --- | --- | --- |
+| pre-commit and pre-merge-commit | `staged` | Staged paths, added lines, author and committer |
+| commit-msg | `message "$1"` | Commit message |
+| pre-push | `push "$1"` | Outgoing commits, including intermediate versions, identities, ref names and annotated tags |
+
+Keep databases, local profiles, logs, credentials, backups and archives outside the checkout. Forced staging still triggers the checks. The scanner blocks files over 16 MiB and common archive formats. It checks text for known credential patterns, email addresses, phone numbers, identity numbers and private paths. Use reserved test domains for examples and a GitHub noreply address for commits. For additional names and private domains, put one literal per line in `hapix-private-patterns` under the directory reported by `git rev-parse --git-common-dir`. This optional file stays local and applies across linked worktrees. Never put passwords or keys in the list.
+
+Run `python3 -B scripts/privacy_guard.py staged` to review the index. Remove any offending content before committing. A later deletion leaves earlier commits intact, so correct unpublished history before pushing. If the destination commit is missing locally, fetch it before retrying. Treat images and other binary attachments as requiring manual review. Local hooks can be skipped by some Git clients and cannot enforce checks on other machines or web uploads.
+
+Test using isolated repositories with `python3 -B -m unittest discover -s scripts -p test_privacy_guard.py`.
+
 ## Code of Conduct
 
 - **Be friendly and respectful** - Treat everyone with kindness and professionalism

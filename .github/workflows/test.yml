@@ -89,6 +89,8 @@ jobs:
             - name: Test PR automation
               run: node --test .github/scripts/pr-review.test.cjs .github/scripts/auto-merge.test.cjs
             - uses: oven-sh/setup-bun@v2
+            - name: Test local Git privacy hooks in disposable repositories
+              run: python3 -B -m unittest discover -s scripts -p test_privacy_guard.py
             - run: bun install --frozen-lockfile
             - run: bun typecheck
             - run: bun run test:hub
