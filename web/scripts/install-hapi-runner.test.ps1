@@ -78,7 +78,15 @@ try {
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'manifest'
 
     $installer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1'))
-    Assert-True ($installer -notmatch 'ExecutionPolicy|WindowStyle\s+Hidden') 'Installer overrides local security or hides PowerShell'
+    Assert-True ($installer -notmatch 'Set-ExecutionPolicy|WindowStyle\s+Hidden') 'Persistent policy or hidden window'
+    Assert-True ($installer.Contains('-NonInteractive -ExecutionPolicy Bypass -File')) 'Supervisor cannot start'
+    & {
+        $ApproveCurrentFolder = $true
+        $pairingCode = 'a' * 32
+        function Read-Host { 'no' }
+        Confirm-Enrollment @($PWD.ProviderPath)
+        Assert-Rejected { Confirm-Enrollment @($PWD.ProviderPath,'extra') } 'Pairing cancelled'
+    }
     Assert-Rejected { Assert-ProjectRoots @() } 'project directory'
     Assert-Rejected { Assert-ProjectRoots @('relative') } 'absolute local'
     Assert-Rejected { Assert-ProjectRoots @([IO.Path]::GetPathRoot($root)) } 'drive root'
@@ -141,9 +149,16 @@ exit $testLoginExit
                 Assert-True ($output -match 'login unconfirmed' -and $output -notmatch 'login confirmed') 'Invalid login warning'
             } else { Assert-True ($output -match 'login confirmed') 'Missing login detection' }
         }
+        function Install-PrivateCodex { throw 'Unexpected download' }
+        $null = Test-Codex -InstallIfNeeded
+        function Install-PrivateCodex { $script:testInstallCount++; [pscustomobject]@{ Source = $stub } }
+        $script:testInstallCount = 0
         $testVersion = '0.153.0'
         Assert-Rejected { Test-Codex } 'Update Codex'
+        Assert-Rejected { Test-Codex -InstallIfNeeded } 'Update Codex'
         function Get-Command { }
+        $testVersion = '0.180.0'
+        Assert-True ((Test-Codex -InstallIfNeeded) -eq $root -and $script:testInstallCount -eq 2) 'Missing or old CLI fallback'
         Assert-Rejected { Test-Codex } 'Install the native'
         function Get-RunnerState { @{ startedWithMachineId = 'mine' } }
         function Invoke-Hub { $sourceState }

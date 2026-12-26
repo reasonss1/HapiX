@@ -1749,7 +1749,7 @@ export default {
   'settings.machines.enrollment.health': 'Check Hub connection',
   'settings.machines.enrollment.officialWindows': 'Official Windows x64 · v0.37.3 (ZIP) on GitHub',
   'settings.machines.enrollment.windowsNotice': 'The connection check tests network access without a token. The official ZIP is a separate download. The install command uses the Hub build. Get approval before using a managed device.',
-  'settings.machines.enrollment.windows': 'Open Windows PowerShell in an approved project folder with Codex CLI 0.154+ installed. Confirm the Hub and all folders. The Runner uses a visible window. Sign-in startup is off by default. The Hub can browse projects, start sessions and receive selected history. Keep the install command private.',
+  'settings.machines.enrollment.windows': 'Open Windows PowerShell in an approved project folder. Running the command grants the Hub access to this folder and installs Codex CLI if needed. Multiple folders require confirmation. The Runner uses a visible window. Sign-in startup is off by default. The Hub can browse projects, start sessions and receive selected history. Keep the install command private.',
   'settings.machines.enrollment.copy': 'Copy install command',
   'settings.machines.enrollment.command': 'HAPI install command',
   'settings.machines.enrollment.instructions': 'In Terminal on the Linux device, open the directory you want to add and run this command. It installs HAPI, adds Node.js and Codex if needed, and starts the Runner. A Hub owner’s device also receives the active Codex source and its API key when one has been synced.',

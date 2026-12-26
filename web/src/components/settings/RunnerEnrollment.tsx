@@ -33,7 +33,7 @@ function windowsInstallCommand(hubUrl: string, code?: string): string {
         'try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file',
         `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw 'Installer checksum mismatch. Refresh Devices and copy a new command.' }`,
         `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
-        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -File $file -HubUrl $hub',
+        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder',
         "if ($LASTEXITCODE) { throw 'HAPI setup failed' }",
         '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
     ]

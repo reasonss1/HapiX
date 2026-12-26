@@ -1518,7 +1518,7 @@ export default {
   'settings.machines.enrollment.health': 'Hub への接続を確認',
   'settings.machines.enrollment.officialWindows': 'GitHub 公式 Windows x64 版 · v0.37.3 (ZIP)',
   'settings.machines.enrollment.windowsNotice': '接続確認はトークン不要でネットワークの到達性のみ確認します。公式 ZIP は別途提供されます。インストールコマンドでは Hub のビルドを使用します。管理端末では事前に許可を得てください。',
-  'settings.machines.enrollment.windows': 'Codex CLI 0.154 以上を用意し、許可されたプロジェクトフォルダーで Windows PowerShell を開いてください。Hub と全フォルダーを確認すると、Runner が通常のウィンドウで起動します。自動起動は既定で無効です。Hub はフォルダーの閲覧、セッションの開始、選択した履歴の受信が可能です。コマンドは共有しないでください。',
+  'settings.machines.enrollment.windows': '必要に応じて Codex CLI を自動インストールします。コマンド実行で現在のフォルダーへのアクセスを許可します。許可されたプロジェクトフォルダーで Windows PowerShell を開いてください。Hub と全フォルダーを確認すると、Runner が通常のウィンドウで起動します。自動起動は既定で無効です。Hub はフォルダーの閲覧、セッションの開始、選択した履歴の受信が可能です。コマンドは共有しないでください。',
   'settings.machines.enrollment.copy': 'インストールコマンドをコピー',
   'settings.machines.enrollment.command': 'HAPI のインストールコマンド',
   'settings.machines.enrollment.instructions': 'Linux 専用です。追加したいディレクトリに移動し、このコマンドを実行します。既存の作業ディレクトリを保持し、この Hub の最新 Runner を使用します。利用可能な場合は systemd で自動起動を設定します。Node.js 18 以降が必要です。',

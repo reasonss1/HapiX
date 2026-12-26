@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
   Run from the workspace to enroll. Re-running Install adds that directory.
-  powershell.exe -NoProfile -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
   Other actions: Start, Stop, Upgrade, Uninstall, Resume -ThreadId <native UUID>.
   Login startup is off by default. EnableAutoStart and DisableAutoStart manage it.
 #>
@@ -10,7 +10,8 @@ param(
     [ValidateSet('Install','Start','Stop','Upgrade','Diagnose','Resume','Uninstall','Supervise','EnableAutoStart','DisableAutoStart')]
     [string]$Action = 'Install',
     [string]$HubUrl,
-    [string]$ThreadId
+    [string]$ThreadId,
+    [switch]$ApproveCurrentFolder
 )
 
 $ErrorActionPreference = 'Stop'
@@ -170,11 +171,52 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 
-function Test-Codex {
+function Install-PrivateCodex {
+    $destination = Join-Path $root 'codex-0.180.0'
+    $relative = 'package/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
+    $exe = Join-Path $destination $relative
+    if (![IO.File]::Exists($exe)) {
+        $stage = Join-Path $root ([guid]::NewGuid().ToString())
+        $archive = "$stage.tgz"
+        $null = [IO.Directory]::CreateDirectory($stage)
+        try {
+            Write-Host 'Installing Codex CLI 0.180.0 for this Runner...'
+            $url = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive -TimeoutSec 300 -MaximumRedirection 0
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'a268036769577a16341c3adfa83671ad659d18e955f8293ef803ef8ada7774ed') {
+                throw 'Codex package checksum mismatch.'
+            }
+            & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $archive -C $stage
+            if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists((Join-Path $stage $relative))) {
+                throw 'Could not extract the Windows x64 Codex package.'
+            }
+            [IO.Directory]::Move($stage, $destination)
+        } finally {
+            Remove-Item -LiteralPath $archive,$stage -Force -Recurse -ErrorAction SilentlyContinue
+        }
+    }
+    return [pscustomobject]@{ Source = $exe }
+}
+
+function Test-Codex([switch]$InstallIfNeeded) {
     # Windows PowerShell maps redirected native stderr to error records.
     $ErrorActionPreference = 'Continue'
     $command = Get-Command codex.exe,codex.cmd -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
+    if ($InstallIfNeeded) {
+        $usable = $false
+        if ($command) {
+            try {
+                $reported = & $command.Source --version 2>$null
+                $usable = $LASTEXITCODE -eq 0 -and "$reported" -match 'codex-cli (\d+\.\d+\.\d+)' -and [version]$Matches[1] -ge [version]'0.154.0'
+            } catch { $usable = $false }
+        }
+        if (!$usable) {
+            $ErrorActionPreference = 'Stop'
+            $command = Install-PrivateCodex
+            $ErrorActionPreference = 'Continue'
+        }
+    }
     if (!$command) { throw 'Install the native Codex CLI and reopen PowerShell.' }
     $version = & $command.Source --version 2>$null
     if ($LASTEXITCODE -ne 0 -or "$version" -notmatch 'codex-cli (\d+\.\d+\.\d+)' -or
@@ -284,7 +326,9 @@ function Confirm-Enrollment([string[]]$Paths) {
     foreach ($path in $Paths) { Write-Host "  $path" }
     Write-Host 'Selected history is copied to the Hub. The Runner opens a visible window. Sign-in startup is off by default.'
     Write-Host 'On a managed computer, proceed only with IT approval.'
-    if ((Read-Host 'Type YES to approve these folders and pair this device') -cne 'YES') {
+    if ($ApproveCurrentFolder -and $pairingCode -cmatch '^[A-Za-z0-9_-]{32}$' -and
+        $Paths.Count -eq 1 -and $Paths[0] -eq $PWD.ProviderPath) { return }
+    if ((Read-Host 'Type YES to approve these folders and pair this device') -ne 'YES') {
         throw 'Pairing cancelled. No code redeemed.'
     }
 }
@@ -423,7 +467,7 @@ function Install-Runner($Previous) {
     }
     Assert-ProjectRoots $roots
     if ($Action -eq 'Install') { Confirm-Enrollment $roots }
-    $bin = Test-Codex
+    $bin = Test-Codex -InstallIfNeeded
     if ($Action -eq 'Upgrade') { $token = Get-PlainToken $Previous.credential }
     else { $token = Get-InstallToken }
     $jwt = Get-Login $token
@@ -476,7 +520,7 @@ function Install-Runner($Previous) {
         }
         throw $failure
     }
-    Write-Host "Manage: powershell.exe -NoProfile -File `"$manager`" -Action Diagnose"
+    Write-Host "Manage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$manager`" -Action Diagnose"
     Write-Host 'Actions: Start, Stop, Upgrade, Diagnose, EnableAutoStart, DisableAutoStart, Uninstall, Resume -ThreadId <native UUID>.'
     Write-Host 'New session > this device > Codex > Import history. Close other writers before resuming.'
 }
@@ -578,7 +622,7 @@ $manager = Join-Path $root 'runner.ps1'
 $stopFile = Join-Path $root 'stopped'
 $supervisorLock = Join-Path $root 'supervisor.lock'
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$launchArguments = '-NoProfile -NonInteractive -File "' + $manager + '" -Action Supervise'
+$launchArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $manager + '" -Action Supervise'
 $null = [IO.Directory]::CreateDirectory($root)
 $management = $null
 if ($Action -notin 'Supervise','Resume','Diagnose') {

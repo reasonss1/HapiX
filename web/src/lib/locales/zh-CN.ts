@@ -1747,7 +1747,7 @@ export default {
   'settings.machines.enrollment.health': '检查中台连接',
   'settings.machines.enrollment.officialWindows': 'GitHub 官方 Windows x64 版 · v0.37.3 (ZIP)',
   'settings.machines.enrollment.windowsNotice': '检查连接无需令牌，只验证网络可达。官方包与中台安装命令分开提供，安装命令使用中台定制版。请先取得单位授权。',
-  'settings.machines.enrollment.windows': '在获批的项目目录中打开 Windows PowerShell，使用已安装的 Codex CLI 0.154 或更高版本。确认中台地址和全部目录后，Runner 会在可见窗口中运行，默认不随登录启动。中台可浏览项目、启动会话并接收你选择导入的历史。请勿分享安装命令。',
+  'settings.machines.enrollment.windows': '在获批的项目目录中打开 Windows PowerShell。执行命令即授权此中台访问当前目录。自动按需安装 Codex CLI，涉及多个目录时需另行确认。Runner 会在可见窗口中运行，默认不随登录启动。中台可浏览项目、启动会话并接收你选择导入的历史。请勿分享安装命令。',
   'settings.machines.enrollment.copy': '复制安装命令',
   'settings.machines.enrollment.command': 'HAPI 安装命令',
   'settings.machines.enrollment.instructions': '在 Linux 设备上进入要添加的目录，再运行此命令。它会安装 HAPI，按需补齐 Node.js 和 Codex，并启动 Runner。中台所有者的设备还会收到已同步的 Codex 模型源和 API 密钥。',
