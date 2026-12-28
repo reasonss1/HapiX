@@ -36,8 +36,15 @@ export function useTodoOverview(api: ApiClient, scope: string | null, enabled: b
     const opened = useRef<{ scope: string | null } | null>(null)
     useEffect(() => {
         if (!enabled || opened.current?.scope === scope) return
-        opened.current = { scope }
-        mutate({ api, scope })
+        // StrictMode may immediately unsubscribe the mutation observer on mount.
+        // Start after that cleanup so a finished sync always clears the pending badge.
+        let cancelled = false
+        queueMicrotask(() => {
+            if (cancelled) return
+            opened.current = { scope }
+            mutate({ api, scope })
+        })
+        return () => { cancelled = true }
     }, [api, enabled, mutate, scope])
     return { overview, groups, sync: { ...sync, retry: () => mutate({ api, scope }) } }
 }

@@ -11,7 +11,7 @@ const sessionId = 'session'
 const turnId = 'todo-turn'
 const collaboratorSessionId = 'collaborator-session'
 
-function fixture(options: { collaborator?: boolean; initialStatus?: string } = {}) {
+function fixture(options: { collaborator?: boolean; initialStatus?: string; waiting?: boolean } = {}) {
     const store = new Store(':memory:')
     store.sessions.getOrCreateSession('todo', null, null, namespace, undefined, undefined, undefined, sessionId)
     const role = { id: 'primary-role', name: 'Primary', description: '' }
@@ -29,7 +29,7 @@ function fixture(options: { collaborator?: boolean; initialStatus?: string } = {
     function addUserMessage(id: string, target = sessionId) {
         return store.messages.addMessage(target, { role: 'user', content: { type: 'text', text: id } }, id)
     }
-    addUserMessage(localId)
+    const request = addUserMessage(localId)
     if (collaborator) {
         store.sessions.getOrCreateSession('todo-collaborator', null, null, namespace, undefined, undefined, undefined, collaboratorSessionId)
         addUserMessage(collaborator.localId, collaboratorSessionId)
@@ -45,7 +45,13 @@ function fixture(options: { collaborator?: boolean; initialStatus?: string } = {
     })
     const engine = {
         getSessionByNamespace: (id: string) => ({
-            active: true, thinking: false,
+            active: true, thinking: !!options.waiting, activeTurnStartedAt: request.createdAt,
+            agentState: options.waiting && id === collaboratorSessionId ? {
+                requests: { user: {
+                    tool: 'request_user_input', createdAt: Date.now(),
+                    arguments: { questions: [{ question: 'Keep the file?' }] },
+                } },
+            } : null,
             metadata: { conversationHistoryTurns: id === collaboratorSessionId && collaborator
                 ? { [collaborator.localId]: 'collaborator-turn' } : { [localId]: turnId } },
         }),
@@ -76,12 +82,75 @@ function fixture(options: { collaborator?: boolean; initialStatus?: string } = {
         addAgentMessage, addUserMessage, localId,
         invoke: (record = reserved.assignment) => store.messages.markMessagesInvoked(record.sessionId, [record.localId], Date.now()),
         get: () => app.request(taskPath),
+        select: (messageId: string) => app.request(taskPath + '/result', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId }),
+        }),
         complete: () => app.request(taskPath + '/complete', { method: 'POST' }),
         release: () => app.request(taskPath + '/release', { method: 'POST' }),
     }
 }
 
 describe('Todo execution lifecycle', () => {
+    it('does not offer group approval before the last participant finishes', async () => {
+        const f = fixture({ collaborator: true })
+        try {
+            f.invoke()
+            const final = f.addAgentMessage({ type: 'message', phase: 'final_answer', message: 'Primary is done' })
+            f.addAgentMessage({ type: 'turn_duration', flavor: 'codex' })
+            expect(await (await f.get()).json()).toMatchObject({
+                task: { assignment: { phase: 'queued', resultMessageId: null } },
+                participants: [{ phase: 'ready', resultMessageId: final.id }, { phase: 'queued' }],
+                results: [{ id: final.id, selectable: false }],
+            })
+            expect((await f.select(final.id)).status).toBe(409)
+            f.invoke(f.collaborator)
+            f.addAgentMessage({ type: 'turn_duration', flavor: 'codex', turn_id: 'collaborator-turn' }, collaboratorSessionId)
+            expect((await f.select(final.id)).status).toBe(200)
+        } finally { f.store.close() }
+    })
+
+    it('does not let commentary or a pending final answer bypass turn completion', async () => {
+        const f = fixture()
+        try {
+            f.invoke()
+            const progress = f.addAgentMessage({ type: 'message', message: 'Still working', phase: 'commentary' })
+            const final = f.addAgentMessage({ type: 'message', message: 'Done', phase: 'final_answer' })
+            expect((await f.select(progress.id)).status).toBe(409)
+            expect((await f.select(final.id)).status).toBe(409)
+            expect(f.store.todoAssignments.byTask(namespace, 'list', 'task')?.resultMessageId).toBeNull()
+            f.addAgentMessage({ type: 'turn_duration', flavor: 'codex' })
+            expect((await f.select(progress.id)).status).toBe(409)
+            expect((await f.select(final.id)).status).toBe(200)
+        } finally { f.store.close() }
+    })
+
+    it('prioritizes a waiting participant over the running primary and shows the actual question', async () => {
+        const f = fixture({ collaborator: true, waiting: true })
+        try {
+            f.invoke()
+            f.invoke(f.collaborator)
+            expect(await (await f.get()).json()).toMatchObject({
+                task: { assignment: { phase: 'waiting', attentionSessionId: collaboratorSessionId, pendingReason: 'Keep the file?' } },
+                participants: [{ phase: 'running' }, { phase: 'waiting' }],
+            })
+        } finally { f.store.close() }
+    })
+
+    it('releases a group blocked by a failed participant after stopping the primary', async () => {
+        const f = fixture({ collaborator: true })
+        try {
+            f.invoke()
+            f.invoke(f.collaborator)
+            f.addAgentMessage({ type: 'task_failed', turn_id: 'collaborator-turn' }, collaboratorSessionId)
+            expect(await (await f.get()).json()).toMatchObject({
+                task: { assignment: { phase: 'failed', attentionSessionId: collaboratorSessionId } },
+            })
+            expect((await f.release()).status).toBe(200)
+            expect(f.abortCodexTurn).toHaveBeenCalledTimes(1)
+            expect(f.abortCodexTurn).toHaveBeenCalledWith(sessionId, f.localId, turnId)
+        } finally { f.store.close() }
+    })
+
     it('links the last reply from its own successful turn and preserves it across later reads', async () => {
         const f = fixture()
         try {
@@ -89,7 +158,7 @@ describe('Todo execution lifecycle', () => {
             f.addAgentMessage({ type: 'message', message: 'Still working' })
             f.addAgentMessage({ type: 'turn_duration', flavor: 'codex', turn_id: 'unrelated-turn' })
             f.addAgentMessage({ type: 'task_failed' })
-            expect(await (await f.get()).json()).toMatchObject({ task: { assignment: { phase: 'assigned', result: null } } })
+            expect(await (await f.get()).json()).toMatchObject({ task: { assignment: { phase: 'failed', result: null } } })
 
             const reply = f.addAgentMessage({ type: 'message', message: 'The final result', phase: 'final_answer' })
             f.addAgentMessage({ type: 'message', message: 'Late progress text', phase: 'commentary' })

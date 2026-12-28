@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
     Outlet,
@@ -91,7 +91,8 @@ import SettingsAboutPage from '@/routes/settings/about'
 import SettingsStoragePage from '@/routes/settings/storage'
 import SettingsUsagePage from '@/routes/settings/usage'
 import SharePage from '@/routes/share'
-import TodoPage, { TodoIcon, parseTodoSearch } from '@/routes/todo'
+import { TaskListIcon } from '@/components/icons'
+import { parseTodoSearch } from '@/routes/todo-search'
 import { retargetSharePendingTransfer, setSharePendingTransfer } from '@/lib/sharePendingState'
 import { deleteShareTransfer, parseShareSearch } from '@/lib/shareTransfer'
 
@@ -343,7 +344,7 @@ function SessionsPage() {
                                     <button type="button" onClick={() => navigate({ to: '/todos', search: {} })}
                                         className="p-1.5 rounded-full text-[var(--app-hint)] hover:text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)] transition-colors"
                                         title={t('todo.title')} aria-label={t('todo.title')}>
-                                        <TodoIcon />
+                                        <TaskListIcon className="h-5 w-5" />
                                     </button>
                                 ),
                             },
@@ -1495,11 +1496,16 @@ const browseRoute = createRoute({
     component: BrowsePage,
 })
 
+const TodoPage = lazy(() => import('@/routes/todo'))
 const todoRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/todos',
     validateSearch: parseTodoSearch,
-    component: () => <TodoPage search={todoRoute.useSearch()} />,
+    component: () => (
+        <Suspense fallback={<LoadingState />}>
+            <TodoPage search={todoRoute.useSearch()} />
+        </Suspense>
+    ),
 })
 
 const settingsRoute = createRoute({

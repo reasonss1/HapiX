@@ -89,6 +89,7 @@ import { inspectCursorChatStore } from '@/cursor/cursorChatStoreStatus'
 import { homedir } from 'node:os'
 import type { CursorChatStoreStatus } from '@hapi/protocol/apiTypes'
 import { MachinePathPolicy } from './machinePathPolicy'
+import { handleTodoAssistant } from '@/codex/todoAssistant'
 import { getAgentAvailabilityResponse } from '@/agent/agentAvailability'
 import { UpdateAgentToolRequestSchema } from '@hapi/protocol/agentTools'
 import { AgentToolUpdateService } from '@/agent/agentToolUpdates'
@@ -233,6 +234,7 @@ export class ApiMachineClient {
             this.socket.emit('machine-agy-models-changed', { machineId: this.machine.id })
         })
 
+        this.rpcHandlerManager.registerHandler(RPC_METHODS.TodoAssistant, handleTodoAssistant)
         this.rpcHandlerManager.registerHandler<unknown, AgentAvailabilityResponse>(
             RPC_METHODS.AgentAvailability,
             async () => getAgentAvailabilityResponse()

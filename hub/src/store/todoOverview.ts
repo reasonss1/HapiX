@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
+import { TodoAnalysisStore } from './todoAnalysis'
 import type { TodoSourceTask } from '../web/todoMcp'
 import { recordTodoTaskObservations, todoWorkspaceScope } from './todoWorkspace'
 
@@ -12,7 +13,10 @@ export type TodoSnapshot = {
 export type TodoListGroup = { id: string; name: string; listIds: string[] }
 
 export class TodoOverviewStore {
+    readonly analysis: TodoAnalysisStore
+
     constructor(private readonly db: Database) {
+        this.analysis = new TodoAnalysisStore(db)
         db.exec(`
             CREATE TABLE IF NOT EXISTS todo_snapshots (
                 namespace TEXT NOT NULL,

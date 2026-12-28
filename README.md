@@ -6,7 +6,7 @@ HapiX 是一个可自托管的多设备 AI 编程中台。你可以在手机上�
 
 <p align="center">
   <a href="assets/readme/plugins.png"><img src="assets/readme/plugins.png" width="32%" alt="插件管理，按设备和 Agent 配置 MCP 服务与 Skills"></a>
-  <a href="assets/readme/tasks.png"><img src="assets/readme/tasks.png" width="32%" alt="Microsoft To Do 任务详情，查看关键结果、执行进度和协作角色"></a>
+  <a href="assets/readme/tasks.png"><img src="assets/readme/tasks.png" width="32%" alt="我的任务，集中处理待答复和待验收的任务"></a>
   <a href="assets/readme/secretary.png"><img src="assets/readme/secretary.png" width="32%" alt="会话秘书，查看任务清单、执行时间线和即时答复"></a>
 </p>
 
@@ -29,12 +29,21 @@ HapiX 基于 [tiann/hapi](https://github.com/tiann/hapi) 独立维护，保留 `
 
 ## Microsoft To Do 工作台
 
-Hub [接入 Microsoft To Do](PLUGIN_DEVELOPMENT.md#在-hub-接入-microsoft-to-do) 后，点击会话列表顶部的 **待办**。以「修复重复导入」为例，一条任务可以这样交给 Agent 处理。
+Hub [接入 Microsoft To Do](PLUGIN_DEVELOPMENT.md#在-hub-接入-microsoft-to-do) 后，点击会话列表顶部的 **待办**。三个标签页共用一份任务清单。
 
-1. **整理任务。** 给清单分组，把任务关联到 OKR 的关键结果，例如「重复记录数降至零」。
-2. **确认计划。** 点击「指派」，填写范围、步骤和验收标准。配置规划设备后，也可以预览将要发送的内容，让 Codex 起草计划。
-3. **分派工作。** 选定设备和工作目录，开始执行时会新建 Codex 会话。可把「开发」设为主责角色，把「测试」设为协作角色，分别查看进展。
-4. **验收成果。** 筛选「执行中」或「待确认」，在待办详情中把合适的回复设为成果，也能打开关联会话查看过程。可补充要求让 Agent 继续处理，或点击「确认完成」将完成状态写回 Microsoft To Do。
+- **我的任务** 把等你答复、执行异常和待验收的任务集中到「需要我」。点开某一条就能查看结果、要求补做或确认完成。批量验收只会提交你勾选并确认的结果，失败项可单独重试。
+- **目标 OKR** 支持跨清单挑选待办，让小秘书在当前窗口拟定目标和关键结果。可以补充要求、保留草稿，采纳后也能回看讨论。每个目标可填写周期，关键结果支持手动核验或录入起始值、当前值和目标值。任务完成数和指标进度分别显示。
+- **小秘书** 会给出疑似重复、适合并行、先后顺序、归类和积压任务的建议。可比较差异、选一条作为主任务，其他条目暂时折叠。折叠可以撤销，Microsoft To Do 中的原任务都会保留。
+
+<p align="center">
+  <a href="assets/readme/goals.png"><img src="assets/readme/goals.png" width="32%" alt="目标 OKR，分别查看指标进度与关联任务"></a>
+  <a href="assets/readme/suggestions.png"><img src="assets/readme/suggestions.png" width="32%" alt="小秘书，按需分析或每小时自动整理待办"></a>
+  <a href="assets/readme/dispatch.png"><img src="assets/readme/dispatch.png" width="32%" alt="并行派发，确认每条任务的设备、目录和验收标准"></a>
+</p>
+
+**从目标到执行。** 例如要把断网重试产生的重复记录从 8 条降到 0 条，先关联复现、修复、回归测试三条待办。当前还剩 2 条重复记录时，指标进度为 75%。可以从关键结果直接发起规划，也可以从「我的任务 → 并行派发」开始。每批最多选 50 条，每条各有一份计划，确认派发才会分别新建执行会话。每台设备在该批默认并发 3 条，目录冲突时可改目录、依次执行或明确选择并行。单条任务还可以在高级设置中指定协作角色。
+
+**启用 AI。** [配置规划设备并更新 Runner](PLUGIN_DEVELOPMENT.md#配置待办小秘书) 后，起草 OKR 和计划的讨论留在待办里。可在「小秘书」手动分析，或开启「每小时自动分析」。新安装默认关闭自动分析。开启后，Hub 在网页关闭时也会将所有清单中未完成任务的标题、正文和相关信息分批发送给规划设备及其模型。长正文会截断，后续优先分析变化的任务，可以随时暂停。
 
 Hub 只需配置一次连接器。同一命名空间内的新 Codex 和 Claude Code 会话及其子 Agent 可通过 `hapi-todo` **只读**查询清单、任务和详情。Microsoft 登录凭据留在 Hub，设备无需重复登录或开启插件管理。待办页写回完成状态需要连接器具有写权限。
 

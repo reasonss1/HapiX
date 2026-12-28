@@ -43,7 +43,25 @@ export HAPI_TODO_NAMESPACE=default
 
 打开 **待办**（`/todos`），确认可查看清单和任务。用同一命名空间新建 Codex 或 Claude Code 会话，试问「用 hapi-todo 列出我的待办清单」。设备侧通过 `hapi todo-mcp` 代理调用 Hub，无需在设备上再次登录 Microsoft。单独添加的设备 MCP 服务按其自身授权运行。
 
-**可选的 AI 规划。** 在 Hub 环境设置 `HAPI_TODO_PLANNING_DEVICE_NAME`，值为同一命名空间内唯一匹配的设备显示名称。设备须在线，有可用的工作目录和 Codex。点击「指派」后，可预览将发送给这台设备的任务内容，选择「问 Codex」或「生成计划」。未配置时仍可手动填写并确认计划。
+### 配置待办小秘书
+
+在 Hub 环境指定一台规划设备。请使用同一命名空间内唯一匹配的设备显示名称。多台设备同名时，先到设备页改名。
+
+```sh
+export HAPI_TODO_PLANNING_DEVICE_NAME='规划工作站'
+```
+
+更新并重启规划设备上的 Runner，确保它在线并提供 `todo-assistant` 能力。设备需要可用的 Codex、已配置的模型和支持临时线程及空环境的 Codex App Server。更改 Hub 环境后重启 Hub。若同一主机上有多个 Microsoft 账号，建议为连接器分别指定稳定且唯一的 `HAPI_TODO_ACCOUNT_KEY`。默认账号标识取自连接器命令路径，切换标识会切换到对应账号的本地工作区。
+
+**拟定计划。** 在「待办」选择任务或进入「目标 OKR」，让小秘书根据选中的任务拟定目标和计划。Hub 将任务上下文、当前草稿、近期讨论及补充要求发送给指定 Runner 使用的模型。Runner 在临时目录启动只读、无工作环境的 Codex 线程，禁用设备 MCP 服务、插件和通知。Hub 保存草稿和讨论，主会话列表保持不变。设备离线、Runner 版本过旧或 Codex 无法建立隔离线程时，可以手动填写计划，恢复后再请求 AI。
+
+**自动整理。** 先核对接收设备和模型，再到「待办 → 小秘书」打开「每小时自动分析」。也可以在首次启用前给 Hub 设置 `HAPI_TODO_AUTO_ANALYSIS=1` 作为初始值，已保存的页面开关优先。规划设备的名称或设备 ID 变化时，先核对接收方，再重新开启。使用「立即分析」可单独发起一次整理。
+
+开启后即使网页关闭，Hub 也会每小时同步一次。首次分批分析所有清单中的未完成任务，后续分析新增、变化的任务及相关候选项。发送内容包括标题、正文、清单名称、截止日期、重要性和关联目标，过长正文会截断。该功能会消耗设备所用模型的额度。分析只产生建议，折叠相似项仅改变 HapiX 内的展示。需要暂停时关闭页面上的自动分析开关。
+
+**执行与验收。** 确认派发后每条任务独立建立执行会话。同设备同目录的并行修改可能互相影响，派发前可选择排队或调整目录。验收时可单条通过、批量通过或要求补做，完成状态按任务写回 Microsoft To Do。
+
+**整理旧话题。** 若检测到有明确任务关联且已空闲的旧规划会话，「小秘书」中会出现「整理旧规划会话」。选择「确认归档」后保留原有草稿和历史。仅同名的会话以及用户已继续用于其他工作的会话会跳过。
 
 ## 从哪里开始改
 
@@ -52,8 +70,10 @@ export HAPI_TODO_NAMESPACE=default
 | 插件设置 | [Web 页面](web/src/routes/settings/plugins.tsx) · [Hub 路由](hub/src/web/routes/plugins.ts) · [协议](shared/src/plugins.ts) |
 | 设备插件与 Hub 桥接 | [Runner 管理](cli/src/plugins/manager.ts) · [To Do 代理](cli/src/plugins/hubTodo.ts) |
 | To Do 权限与工具 | [连接器](hub/src/web/todoMcp.ts) · [Agent 路由](hub/src/web/routes/todoAgent.ts) |
-| 清单、角色与 OKR | [清单分组](web/src/routes/todo-overview.tsx) · [角色和关键结果](web/src/routes/todo-workspace.tsx) · [工作台路由](hub/src/web/routes/todoWorkspace.ts) |
-| 计划与执行 | [待办页](web/src/routes/todo.tsx) · [工作计划](hub/src/web/routes/todoPlanning.ts) · [任务指派](hub/src/store/todoAssignments.ts) |
+| 清单、角色与 OKR | [清单分组](web/src/routes/todo-overview.tsx) · [目标与指标](web/src/routes/todo-goals.tsx) · [起草与采纳](hub/src/web/routes/todoGoals.ts) · [角色](web/src/routes/todo-workspace.tsx) · [工作台路由](hub/src/web/routes/todoWorkspace.ts) |
+| 小秘书与规划 | [AI 规划](hub/src/web/routes/todoPlanning.ts) · [设备调度](hub/src/web/todoAssistant.ts) · [Runner 临时线程](cli/src/codex/todoAssistant.ts) |
+| 自动分析与建议 | [后台调度](hub/src/web/todoAnalysis.ts) · [建议中心](web/src/routes/todo-suggestions.tsx) |
+| 任务派发与验收 | [待办页](web/src/routes/todo.tsx) · [派发预览](web/src/routes/todo-dispatch.tsx) · [批量操作](hub/src/web/routes/todoBatches.ts) · [任务指派](hub/src/store/todoAssignments.ts) |
 
 ## 开发与检查
 

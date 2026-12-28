@@ -67,7 +67,8 @@ export function TodoPlanDialog({ api, listId, taskId, title, notes, initial, onS
     }, [api, listId, onSaved, pending, taskId])
 
     const operation = useMutation({
-        mutationFn: async (mode: 'save' | 'close' | 'confirm' | 'reload') => {
+        mutationFn: async (mode: 'save' | 'close' | 'confirm' | 'reload' | 'cancel') => {
+            if (mode === 'cancel') return await api.cancelTodoPlanning(listId, taskId, saved.revision)
             if (mode === 'reload') return await api.getTodoPlanning(listId, taskId)
             if (mode === 'confirm') {
                 const confirmed = await api.confirmTodoPlan(listId, taskId, saved.revision, draft)
@@ -117,10 +118,11 @@ export function TodoPlanDialog({ api, listId, taskId, title, notes, initial, onS
             <DialogContent className="flex max-h-[calc(100dvh-32px)] max-w-xl flex-col overflow-hidden">
                 <DialogHeader>
                     <DialogTitle>{t('todo.plan.title')}</DialogTitle>
-                    <DialogDescription>{t('todo.plan.description', { title })}</DialogDescription>
+                    <DialogDescription>{t('desk.privatePlan')}</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3 overflow-y-auto px-0.5 pb-0.5">
-                    <section className="space-y-2 rounded-lg border border-[var(--app-border)] p-3 text-sm">
+                    <section className="space-y-2 rounded-xl bg-indigo-500/[.07] p-3 text-sm">
+                        <h3 className="font-semibold">{t('desk.secretary')}</h3>
                         <p>{deviceName ? t('todo.plan.chatDescription', { device: deviceName }) : t('todo.plan.deviceUnconfigured')}</p>
                         <div className="space-y-1">
                             <h3 className="font-medium">{t('todo.plan.contextPreview')}</h3>
@@ -138,7 +140,7 @@ export function TodoPlanDialog({ api, listId, taskId, title, notes, initial, onS
                         ) : null}
                         <label className="block space-y-1">
                             <span>{t('todo.plan.message')}</span>
-                            <textarea value={message} maxLength={TODO_PLAN_MESSAGE_LIMIT} rows={2} disabled={busy || !deviceName}
+                            <textarea placeholder={t('desk.request')} value={message} maxLength={TODO_PLAN_MESSAGE_LIMIT} rows={2} disabled={busy || !deviceName}
                                 className={inputClass} onChange={(event) => setMessage(event.target.value)} />
                         </label>
                         <div className="flex flex-wrap items-center gap-2">
@@ -148,6 +150,8 @@ export function TodoPlanDialog({ api, listId, taskId, title, notes, initial, onS
                             <Button type="button" size="sm" variant="outline" disabled={busy || !deviceName || deviceChanged} onClick={() => send('draft')}>
                                 {t('todo.plan.draft')}
                             </Button>
+                            {pending && <Button type="button" size="sm" variant="outline" disabled={operation.isPending}
+                                onClick={() => operation.mutate('cancel')}>{t('desk.cancelPlan')}</Button>}
                             {pending || chat.isPending ? <p role="status">{t(pollFailed ? 'todo.plan.pollFailed' : 'todo.plan.waiting')}</p> : null}
                         </div>
                         {deviceName && (unavailable || saved.failed || (chat.isError && !conflict)) ? (

@@ -321,7 +321,10 @@ function serveEmbeddedAsset(
     })
 }
 
+type TodoService = { start(): void; stop(): void }
+
 export function createWebApp(options: {
+    onTodoReady?: (service: TodoService) => void
     codexSources?: CodexSourceSync
     getSyncEngine: () => SyncEngine | null
     getSseManager: () => SSEManager | null
@@ -403,7 +406,8 @@ export function createWebApp(options: {
     const todoNamespace = process.env.HAPI_TODO_NAMESPACE?.trim()
     const todoAccountKey = process.env.HAPI_TODO_ACCOUNT_KEY?.trim() || todoCommand
     const todoConfig = todoCommand && todoNamespace
-        ? { namespace: todoNamespace, connector: new TodoMcp(todoCommand), accountKey: todoAccountKey, dataDir: configuration.dataDir }
+        ? { namespace: todoNamespace, connector: new TodoMcp(todoCommand), accountKey: todoAccountKey, dataDir: configuration.dataDir,
+            onBatchReady: options.onTodoReady, onAnalysisReady: options.onTodoReady }
         : null
     app.route('/cli', createCliRoutes(options.getSyncEngine, todoConfig))
 
@@ -608,6 +612,7 @@ from GitHub Pages instead of through the relay tunnel.
 }
 
 export async function startWebServer(options: {
+    todoSignal?: AbortSignal
     codexSources?: CodexSourceSync
     getSyncEngine: () => SyncEngine | null
     getSseManager: () => SSEManager | null
@@ -623,7 +628,9 @@ export async function startWebServer(options: {
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
+    const todoServices: TodoService[] = []
     const app = createWebApp({
+        onTodoReady: (service) => todoServices.push(service),
         codexSources: options.codexSources,
         getSyncEngine: options.getSyncEngine,
         getSseManager: options.getSseManager,
@@ -757,5 +764,9 @@ export async function startWebServer(options: {
     console.log(`[Web] hub listening on ${configuration.listenHost}:${configuration.listenPort}`)
     console.log(`[Web] public URL: ${configuration.publicUrl}`)
 
+    if (options.todoSignal && !options.todoSignal.aborted) {
+        options.todoSignal.addEventListener('abort', () => todoServices.forEach((service) => service.stop()), { once: true })
+        todoServices.forEach((service) => service.start())
+    }
     return server
 }

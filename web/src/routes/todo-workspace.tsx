@@ -261,13 +261,13 @@ function OkrDialog({ api, open, onOpenChange, focus }: { api: ApiClient; open: b
     )
 }
 
-export function TodoWorkspaceActions({ api }: { api: ApiClient }) {
+export function TodoWorkspaceActions({ api, rolesOnly }: { api: ApiClient; rolesOnly?: boolean }) {
     const { t } = useTranslation()
     const [dialog, setDialog] = useState<'roles' | 'okr' | null>(null)
     return (
         <div className="flex gap-1">
             <Button type="button" size="sm" variant="outline" onClick={() => setDialog('roles')}>{t('todo.roles')}</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => setDialog('okr')}>{t('todo.okr')}</Button>
+            {!rolesOnly && <Button type="button" size="sm" variant="outline" onClick={() => setDialog('okr')}>{t('todo.okr')}</Button>}
             <Dialog open={dialog === 'roles'} onOpenChange={(open) => { if (!open) setDialog(null) }}>
                 <DialogContent className="max-h-[85vh] overflow-auto">
                     <DialogTitle>{t('todo.manageRoles')}</DialogTitle>
@@ -295,7 +295,10 @@ export function TodoOkrLink({ api, listId, taskId }: { api: ApiClient; listId: s
             <label className="min-w-40 flex-1 text-sm">
                 <span>{t('todo.keyResult')}</span>
                 <select className={field} value={link?.keyResultId ?? ''} disabled={!data || mutation.isPending}
-                    onChange={(event) => mutation.mutate(event.target.value || null)}>
+                    onChange={(event) => {
+                        const next = event.target.value || null
+                        if (!link || !next || window.confirm(t('desk.moveWarning', { n: 1 }))) mutation.mutate(next)
+                    }}>
                     <option value="">{t('todo.noKeyResult')}</option>
                     {data?.objectives.map((objective) => (
                         <optgroup key={objective.id} label={objective.title}>

@@ -19,6 +19,7 @@ export const RPC_METHODS = {
     ListMachineDirectory: 'list-directory',
     PathExists: 'path-exists',
     AgentAvailability: 'agent-availability',
+    TodoAssistant: 'todo-assistant',
     AgentTools: 'agent-tools',
     UpdateAgentTool: 'update-agent-tool',
     AgentQuotas: 'agent-quotas',

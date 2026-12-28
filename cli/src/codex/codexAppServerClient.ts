@@ -92,6 +92,8 @@ type CodexAppServerClientOptions = {
     cwd?: string;
     /** Short-lived machine probes observe newly activated tools. */
     freshManagedCommand?: boolean;
+    /** Standalone, no-session model calls. Never log their stderr or inherit a parent chat identity. */
+    privateLaunch?: { configArgs: string[]; env: Record<string, string> };
     /** An independently owned shared server. Disconnect only detaches this client. */
     endpoint?: string;
     token?: string;
@@ -274,13 +276,13 @@ export class CodexAppServerClient extends JsonLineParser {
         }));
         logger.debug(`[CodexAppServer] Starting ${codexCommand.command} app-server`);
         const catalogArgs = resolveModelCatalogArgs();
-        const child = spawn(codexCommand.command, [...codexCommand.args, 'app-server', ...catalogArgs], {
+        const launch = this.options.privateLaunch;
+        const env = { ...process.env, ...launch?.env };
+        if (launch) delete env.HAPI_SESSION_ID;
+        const args = [...codexCommand.args, 'app-server', ...catalogArgs, ...(launch?.configArgs ?? [])];
+        const child = spawn(codexCommand.command, args, {
             cwd: this.options.cwd,
-            env: Object.keys(process.env).reduce((acc, key) => {
-                const value = process.env[key];
-                if (typeof value === 'string') acc[key] = value;
-                return acc;
-            }, {} as Record<string, string>),
+            env,
             stdio: ['pipe', 'pipe', 'pipe'],
             shell: false,
             windowsHide: process.platform === 'win32'
@@ -301,7 +303,7 @@ export class CodexAppServerClient extends JsonLineParser {
         child.stderr.on('data', (chunk) => {
             if (this.process !== child) return;
             const text = chunk.toString().trim();
-            if (text.length > 0) {
+            if (text.length > 0 && !this.options.privateLaunch) {
                 logger.debug(`[CodexAppServer][stderr] ${text}`);
                 this.stderrHandler?.(text);
             }

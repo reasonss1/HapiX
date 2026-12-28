@@ -41,7 +41,9 @@ Set these environment variables on the Hub and restart it.
 | --- | --- |
 | `HAPI_TODO_MCP_COMMAND` | Absolute path to an executable that starts an authenticated stdio MCP connector. Use a wrapper script if the program needs arguments. |
 | `HAPI_TODO_NAMESPACE` | The namespace allowed to access this account. |
-| `HAPI_TODO_PLANNING_DEVICE_NAME` (optional) | A unique device display name in that namespace. The device must be online with Codex and a workspace available to draft plans. |
+| `HAPI_TODO_ACCOUNT_KEY` (optional) | Stable identifier for the connected account. Change it when switching accounts, including when the same connector command is reused. Defaults to the connector command. |
+| `HAPI_TODO_AUTO_ANALYSIS` (optional) | Set to `1` to enable hourly analysis by default for an account with a planning device. A saved preference for the account takes priority. |
+| `HAPI_TODO_PLANNING_DEVICE_NAME` (optional) | A unique device display name in that namespace. The device must be online with a compatible Runner and Codex App Server to draft plans. |
 
 The Hub uses `list-todo-task-lists`, `list-todo-tasks` and `get-todo-task` to read data. To mark a task complete from the To Do page, the connector must also support `update-todo-task` with write permission.
 
@@ -53,11 +55,27 @@ The bridge exposes three read-only tools: list task lists, list tasks, and get a
 
 If the Hub is unavailable or has no connector for the device's namespace, no Hub server is injected into new sessions. Local MCP entries continue to load independently. A connection lost during a call is reported as a tool error. For the Hub connection, check `HAPI_API_URL`, the device's HapiX credential, and its namespace. Copying the Hub's local MCP executable path into a remote device's plugin settings will not work.
 
-#### Assign and review a task
+#### Review automatic suggestions
 
-Open a task and choose **Assign**. Write the scope, steps and acceptance criteria. If a planning device is configured, review the destination and task preview before asking Codex to draft the plan. You can edit and confirm the plan manually.
+Open the assistant tab in **To Do** and check the planning device. **Analyze now** starts one pass. **Analyze hourly** lets the Hub sync and process tasks while the browser is closed. The first pass includes unfinished tasks across all lists. It sends their titles, notes, list names, due dates, importance and linked goal information in batches to the configured planning device and its AI provider. Long notes are clipped to fit the request size. Review the account, device and provider before enabling this feature. Model usage may incur charges.
 
-Choose an execution device and workspace. HapiX starts a new Codex session for the task. You can assign a primary role and collaborators, follow each role's progress, and link the task to a key result. Review the agent's replies, select a result or send follow-up instructions. Confirm completion on the To Do page to write the status back to Microsoft To Do.
+The Hub stores progress and suggestions per namespace and account. Subsequent passes focus on changes and include matching tasks from other lists for context. Pausing cancels pending analysis. If the device is offline or a sync fails, previous valid suggestions remain available and automatic analysis retries with increasing delays. Changing the planning device name or machine ID pauses automatic sharing until you enable it again.
+
+The Hub also revisits a task three days before its due date, on the due date and when it becomes overdue. An undated task is reconsidered after 14 days without an update. These checks use UTC calendar dates and preserve decisions such as ignoring a suggestion or folding a duplicate.
+
+Compare possible duplicates and choose a primary task to fold the others in HapiX. **History** lets you restore a suggestion or undo a fold. You can review task dependencies, associate related tasks with a key result and prepare independent plans for parallel work. An analysis never starts an execution session, marks a task complete or edits a Microsoft To Do list.
+
+#### Draft goals and plans
+
+Set `HAPI_TODO_PLANNING_DEVICE_NAME` on the Hub to the unique name of a trusted Runner in the same namespace. Restart the Hub and update the planning Runner. It needs the `todo-assistant` capability and a configured Codex App Server with ephemeral, environment-free threads. The Runner receives task context, draft text and recent discussion. It uses a private temporary directory with tools disabled. Planning conversations stay in To Do. If the device is unavailable or incompatible, you can still write a plan manually. Hourly analysis is opt-in. To initially enable it on a new installation, set `HAPI_TODO_AUTO_ANALYSIS=1`. Saved preferences take precedence.
+
+Select tasks across lists in the OKR tab, draft a goal with the assistant and edit it before accepting. A task can belong to one key result at a time. Check the warning before moving linked tasks. You can reopen a saved draft or see the drafting history under an adopted goal. Set a period and track each key result manually or enter a baseline, current value, target and unit. Lower targets are supported. Completing tasks updates the task count separately from the measured outcome.
+
+#### Assign and review tasks
+
+Use the task detail to set the scope, steps and acceptance criteria. You can configure a primary role and collaborators under advanced settings. For a batch, choose up to 50 eligible tasks, review each plan and preview the resolved device and directory. The default concurrency limit is three tasks per device in the batch. If directories overlap, adjust the targets, queue the overlapping tasks or explicitly allow concurrent edits. Confirming dispatch creates one independent execution session per task.
+
+Tasks that need an answer, encounter a problem or have a result ready for review appear together at the top of My Tasks. Review a result and send follow-up instructions or approve it. Batch approval lists the selected results for confirmation before writing completion to Microsoft To Do. Failed items stay selected for retry.
 
 #### Connect a separate MCP service
 

@@ -11,6 +11,9 @@ const task = z.object({
     body: z.object({ contentType: z.string().optional(), content: z.string().nullish() }).nullish(),
     dueDateTime: z.object({ dateTime: z.string(), timeZone: z.string() }).nullish(),
     importance: z.string().nullish(),
+    createdDateTime: z.string().nullish(),
+    lastModifiedDateTime: z.string().nullish(),
+    recurrence: z.unknown().nullish(),
     checklistItems: z.array(z.object({ id, displayName: z.string(), isChecked: z.boolean().nullish() })).nullish(),
 })
 const list = z.object({ id, displayName: z.string() })
@@ -85,6 +88,9 @@ function normalizeTask(value: z.infer<typeof task>) {
         id: value.id, title: value.title, status: value.status,
         body: (value.body?.contentType === 'html' ? plainText(content) : content).trim() || null,
         dueDateTime: value.dueDateTime ?? null, importance: value.importance ?? null,
+        ...(value.createdDateTime && { createdDateTime: value.createdDateTime }),
+        ...(value.lastModifiedDateTime && { lastModifiedDateTime: value.lastModifiedDateTime }),
+        ...(value.recurrence != null && { recurring: true }),
         checklist: (value.checklistItems ?? []).map(({ id, displayName, isChecked }) => ({
             id, displayName, isChecked: isChecked === true,
         })),

@@ -7,6 +7,7 @@ import { Store } from '../../store'
 import type { TodoKeyResult, TodoObjective, TodoRole } from '../../store/todoWorkspace'
 import type { WebAppEnv } from '../middleware/auth'
 import { TodoMcpError, type TodoSourceTask } from '../todoMcp'
+import { registerGoalPlanning } from './todoGoals'
 import { createTodoRoutes } from './todo'
 
 type Okr = ReturnType<Store['todoWorkspace']['okr']>
@@ -156,6 +157,93 @@ describe('Todo workspace roles and OKR', () => {
             expect(connector.calls).toHaveLength(providerCalls)
             expect((await readOkr()).links.map(({ listId, keyResultId }) => ({ listId, keyResultId })))
                 .toEqual([{ listId: 'work', keyResultId: second.id }])
+        } finally {
+            store.close()
+        }
+    })
+})
+
+describe('Goal drafts in the To Do workspace', () => {
+    it('resumes after reopening, checks revisions and link changes, and retains the discussion only for its owner', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-okr-'))
+        const path = join(dir, 'hub.db')
+        let store = new Store(path)
+        const connector = fakeConnector()
+        const env = process.env.HAPI_TODO_PLANNING_DEVICE_NAME
+        process.env.HAPI_TODO_PLANNING_DEVICE_NAME = 'planner'
+        const url = root + '/assistant/okr'
+        const items = ['work', 'home'].map((listId) => ({ listId, taskId: 'same' }))
+        const draft = { objective: 'No duplicate imports', keyResult: 'Decrease duplicates to zero', period: 'Q1' }
+        try {
+            let owner = appFor(store, connector)
+            expect((await owner.request(root + '/overview/sync', { method: 'POST' })).status).toBe(200)
+            const isolated = new Hono<WebAppEnv>()
+            let finish!: (reply: string) => void
+            const response = new Promise<string>((resolve) => { finish = resolve })
+            registerGoalPlanning(isolated, { store, namespace: 'owner', getEngine: () => null }, async (_, ns, prompt) => {
+                expect(ns).toBe('owner')
+                expect(prompt).toContain('Work task')
+                expect(prompt).toContain('Home task')
+                return response
+            })
+            const generate = json('POST', { action: 'generate', text: 'Focus on duplicates', deviceName: 'planner', items })
+            const started = await isolated.request('/assistant/okr', generate)
+            expect(await started.json()).toMatchObject({ pending: true, revision: 1 })
+            expect((await isolated.request('/assistant/okr', generate)).status).toBe(409)
+            finish(JSON.stringify({ ...draft, reply: 'Measure duplicate imports' }))
+            await Bun.sleep(0)
+            store.close()
+            store = new Store(path)
+            owner = appFor(store, connector)
+            const other = appFor(store, connector, 'owner', 'another')
+            expect((await (await owner.request(okr)).json())).toMatchObject({ drafts: [{ title: draft.objective }] })
+            expect((await (await other.request(okr)).json())).not.toHaveProperty('drafts')
+            const load = json('POST', { items: [...items].reverse(), action: 'load' })
+            expect(await (await owner.request(url, load)).json()).toMatchObject({ revision: 2, draft, pending: false, failed: false })
+            expect(await (await other.request(url, load)).json()).toMatchObject({ revision: 0, messages: [] })
+            expect((await owner.request(url, json('POST', { action: 'save', items, revision: 1, draft }))).status).toBe(409)
+            const submit = { action: 'apply', items, previous: [null, null], revision: 2, draft }
+            const old = await createObjective(owner, 'Previous objective')
+            const kr = await createKeyResult(owner, old.id, 'First goal')
+            await owner.request(taskRoute('work', 'same'), json('PUT', { keyResultId: kr.id }))
+            expect((await owner.request(url, json('POST', submit))).status).toBe(409)
+            const valid = json('POST', { ...submit, previous: [kr.id, null] })
+            expect((await owner.request(url, valid)).status).toBe(200)
+            expect((await owner.request(url, valid)).status).toBe(409)
+            const after = await (await owner.request(okr)).json() as Okr & { history: string[] }
+            expect(after).not.toHaveProperty('drafts')
+            expect(after.objectives).toHaveLength(2)
+            expect(after.objectives.find((o) => o.id === after.history[0])?.period).toBe('Q1')
+            expect(after.links).toHaveLength(2)
+            expect(new Set(after.links.map((l) => l.keyResultId)).size).toBe(1)
+            const history = url + '/' + after.history[0]
+            expect(await (await owner.request(history)).json()).toEqual({ draft, messages: [
+                { role: 'user', text: 'Focus on duplicates' }, { role: 'assistant', text: 'Measure duplicate imports' },
+            ] })
+            expect((await other.request(history)).status).toBe(404)
+        } finally {
+            if (env === undefined) delete process.env.HAPI_TODO_PLANNING_DEVICE_NAME
+            else process.env.HAPI_TODO_PLANNING_DEVICE_NAME = env
+            store.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('preserves decreasing metrics independently from task status and supports manual verification', async () => {
+        const store = new Store(':memory:')
+        try {
+            const app = appFor(store, fakeConnector())
+            const objective = await createObjective(app, 'Reduce duplicates')
+            const kr = await createKeyResult(app, objective.id, 'Zero duplicates')
+            const metric = { baseline: 8, current: 2, target: 0, unit: 'rows' }
+            const url = okr + '/key-results/' + kr.id
+            const update = (body: object) => app.request(url, json('PATCH', { title: kr.title, ...body }))
+            expect((await update({ metric: { ...metric, target: 8 } })).status).toBe(400)
+            expect((await update({ metric })).status).toBe(200)
+            expect((await app.request(taskRoute('home', 'same'), json('PUT', { keyResultId: kr.id }))).status).toBe(200)
+            expect((await (await app.request(okr)).json() as Okr).keyResults[0].metric).toEqual(metric)
+            expect((await update({ metric: null, verified: true })).status).toBe(200)
+            expect((await (await app.request(okr)).json() as Okr).keyResults[0]).toEqual({ ...kr, verified: true })
         } finally {
             store.close()
         }

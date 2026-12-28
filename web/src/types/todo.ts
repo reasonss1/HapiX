@@ -12,6 +12,9 @@ export type TodoPhase = 'queued' | 'assigned' | 'running' | 'waiting' | 'ready' 
 
 export type TodoAssignment = {
     id: string
+    batchId?: string
+    attentionSessionId?: string
+    pendingReason?: string
     sessionId: string
     phase: TodoPhase
     updatedAt: number
@@ -37,7 +40,8 @@ export type TodoTasksResponse = { tasks: TodoTask[]; nextCursor: string | null }
 
 export type TodoDetailResponse = {
     task: TodoTask
-    results?: { id: string; text: string; createdAt: number }[]
+    confirmedPlan?: import('@hapi/protocol/todoPlanning').TodoPlan | null
+    results?: { id: string; selectable?: boolean; text: string; createdAt: number }[]
     participants?: TodoRoleAssignment[]
 }
 

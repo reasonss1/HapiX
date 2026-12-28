@@ -31,6 +31,7 @@ export type RunnerCapabilities = typeof RUNNER_CAPABILITIES
 export const MACHINE_CAPABILITIES = {
     ForkArchivedCodex: 'fork-archived-codex',
     AgentAvailability: RPC_METHODS.AgentAvailability,
+    TodoAssistant: RPC_METHODS.TodoAssistant,
     AgentToolUpdates: 'agent-tool-updates',
     /** Agent tool status and refresh are limited to Codex. */
     CodexAgentToolUpdates: 'codex-agent-tool-updates',
@@ -54,6 +55,7 @@ export type MachineCapability =
 export const CURRENT_MACHINE_CAPABILITIES: readonly MachineCapability[] = [
     MACHINE_CAPABILITIES.ForkArchivedCodex,
     MACHINE_CAPABILITIES.AgentAvailability,
+    MACHINE_CAPABILITIES.TodoAssistant,
     MACHINE_CAPABILITIES.AgentToolUpdates,
     MACHINE_CAPABILITIES.CodexAgentToolUpdates,
     MACHINE_CAPABILITIES.AgentQuotas,

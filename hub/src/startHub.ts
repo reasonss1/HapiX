@@ -284,7 +284,9 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     notificationHub = new NotificationHub(syncEngine, notificationChannels)
 
     // Start HTTP service first (before tunnel, so tunnel has something to forward to)
+    const todoLifecycle = new AbortController()
     webServer = await startWebServer({
+        todoSignal: todoLifecycle.signal,
         codexSources,
         getSyncEngine: () => syncEngine,
         getSseManager: () => sseManager,
@@ -400,6 +402,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
     return {
         stop: async () => {
+            todoLifecycle.abort()
             await tunnelManager?.stop()
             await happyBot?.stop()
             notificationHub?.stop()

@@ -1,14 +1,16 @@
 import type { Database } from 'bun:sqlite'
+import { todoWorkspaceScope } from './todoWorkspace'
 import { randomUUID } from 'node:crypto'
 import { emptyTodoPlan, type TodoConfirmedPlan, type TodoPlan, type TodoPlanningMessage } from '@hapi/protocol/todoPlanning'
 
 export type TodoPlanKey = [namespace: string, listId: string, taskId: string]
 export type TodoPlanningWorker = { sessionId: string; machineId: string }
-export type TodoPlanningTurn = TodoPlanningWorker & { localId: string; startedAt: number }
+export type TodoPlanningTurn = { localId: string; startedAt: number; machineId: string; sessionId?: string }
 type Conversation = {
     messages: TodoPlanningMessage[]
     worker: TodoPlanningWorker | null
     pending: TodoPlanningTurn | null
+    lastRequest?: string
     failed: boolean
 }
 type Draft = Conversation & { revision: number; plan: TodoPlan }
@@ -47,6 +49,33 @@ export class TodoPlanStore {
         if (!fields.some(({ name }) => name === 'conversation')) {
             db.exec("ALTER TABLE todo_plan_drafts ADD COLUMN conversation TEXT NOT NULL DEFAULT '{}'")
         }
+    }
+
+    // Previous installs keyed plans and assignments only by namespace. A unique existing
+    // account snapshot is the only reliable way to associate those rows during the upgrade.
+    scope(namespace: string, accountKey?: string): string {
+        if (accountKey === undefined) return namespace
+        const scope = todoWorkspaceScope(namespace, accountKey)
+        this.db.transaction(() => {
+            const accounts = this.db.query<{ account_key: string }, [string]>(
+                'SELECT account_key FROM todo_snapshots WHERE namespace = ? LIMIT 2'
+            ).all(namespace)
+            if (accounts.length !== 1 || accounts[0].account_key !== accountKey) return
+            this.db.query('UPDATE OR IGNORE todo_plan_drafts SET namespace = ? WHERE namespace = ?').run(scope, namespace)
+            this.db.query('UPDATE OR IGNORE todo_confirmed_plans SET namespace = ? WHERE namespace = ?').run(scope, namespace)
+            this.db.query('UPDATE OR IGNORE todo_assignments SET namespace = ? WHERE namespace = ?').run(scope, namespace)
+        }).immediate()
+        return scope
+    }
+
+    legacyWorkers(scope: string): TodoPlanningWorker[] {
+        return this.db.query<TodoPlanningWorker, [string]>(`
+            SELECT DISTINCT json_extract(conversation, '$.worker.sessionId') AS sessionId,
+                json_extract(conversation, '$.worker.machineId') AS machineId
+            FROM todo_plan_drafts WHERE namespace = ?
+            AND json_extract(conversation, '$.worker.sessionId') IS NOT NULL
+            AND json_extract(conversation, '$.pending.sessionId') IS NULL
+        `).all(scope)
     }
 
     draft(key: TodoPlanKey): Draft {
@@ -103,7 +132,8 @@ export class TodoPlanStore {
             if (current.revision !== revision || current.pending) return null
             return this.writeDraft(key, current, {
                 ...current, plan, pending, failed: false,
-                worker: { sessionId: pending.sessionId, machineId: pending.machineId },
+                worker: pending.sessionId ? { sessionId: pending.sessionId, machineId: pending.machineId } : current.worker,
+                lastRequest: pending.localId,
                 messages: message ? [...current.messages.slice(1 - conversationLimit), { role: 'user', content: message }] : current.messages,
             })
         }).immediate()
@@ -119,7 +149,6 @@ export class TodoPlanStore {
                 messages: response?.reply
                     ? [...current.messages.slice(1 - conversationLimit), { role: 'assistant', content: response.reply }]
                     : current.messages,
-                worker: response ? current.worker : null,
                 pending: null,
                 failed: !response,
             })
@@ -128,7 +157,7 @@ export class TodoPlanStore {
 
     private writeDraft(key: TodoPlanKey, current: Draft, next: Draft): Draft {
         if (JSON.stringify(current) === JSON.stringify(next)) return current
-        const { plan, messages, pending, worker, failed } = next
+        const { plan, messages, pending, worker, failed, lastRequest } = next
         const revision = current.revision + 1
 
         this.db.query(`
@@ -136,7 +165,7 @@ export class TodoPlanStore {
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(namespace, list_id, task_id) DO UPDATE SET
                 revision = excluded.revision, plan = excluded.plan, conversation = excluded.conversation
-        `).run(...key, revision, JSON.stringify(plan), JSON.stringify({ messages, pending, worker, failed }))
+        `).run(...key, revision, JSON.stringify(plan), JSON.stringify({ messages, pending, worker, failed, lastRequest }))
         return { ...next, revision }
     }
 }

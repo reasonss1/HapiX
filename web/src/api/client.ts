@@ -92,6 +92,7 @@ import type { AgentToolId, AgentToolsResponse } from '@hapi/protocol/agentTools'
 import type { LinkedTodoAssignment, TodoAssignDelivery, TodoAssignment, TodoDelivery, TodoDetailResponse, TodoList, TodoTask, TodoTasksResponse } from '@/types/todo'
 import type { TodoConfirmedPlan, TodoPlan, TodoPlanChatRequest, TodoPlanningState } from '@hapi/protocol/todoPlanning'
 import type { TodoListGroup, TodoSnapshot } from '@/types/todo'
+import { createTodoDesk } from './todoDesk'
 import type { TodoKeyResult, TodoObjective, TodoOkr, TodoRole, TodoRoleAssignment } from '@/types/todo-workspace'
 import { fetchThroughAuthProxy } from '@/api/authProxy'
 import { FOLLOW_SESSION_REDIRECTS_HEADER } from '@hapi/protocol'
@@ -1229,6 +1230,14 @@ export class ApiClient {
         })
     }
 
+    readonly todoDesk = createTodoDesk(<T>(path: string, init?: RequestInit) => this.request<T>(path, init))
+
+    async cancelTodoPlanning(listId: string, taskId: string, revision: number): Promise<TodoPlanningState> {
+        return this.request(this.todoTaskPath(listId, taskId) + '/planning/cancel', {
+            method: 'POST', body: JSON.stringify({ revision }),
+        })
+    }
+
     async getTodoStatus(signal?: AbortSignal): Promise<{ available: boolean }> {
         return await this.request('/api/todo/status', { signal })
     }
@@ -1245,18 +1254,18 @@ export class ApiClient {
         return await this.request('/api/todo/workspace/okr', { signal })
     }
 
-    async saveTodoObjective(title: string, objectiveId?: string): Promise<{ objective?: TodoObjective }> {
+    async saveTodoObjective(title: string, objectiveId?: string, period?: string): Promise<{ objective?: TodoObjective }> {
         const path = '/api/todo/workspace/okr/objectives'
         return await this.request(objectiveId ? path + '/' + encodeURIComponent(objectiveId) : path, {
-            method: objectiveId ? 'PATCH' : 'POST', body: JSON.stringify({ title }),
+            method: objectiveId ? 'PATCH' : 'POST', body: JSON.stringify({ title, period }),
         })
     }
 
-    async saveTodoKeyResult(objectiveId: string, title: string, keyResultId?: string): Promise<{ keyResult?: TodoKeyResult }> {
+    async saveTodoKeyResult(objectiveId: string, title: string, keyResultId?: string, details?: Pick<TodoKeyResult, 'metric' | 'verified'>): Promise<{ keyResult?: TodoKeyResult }> {
         const base = '/api/todo/workspace/okr'
         const path = keyResultId ? '/key-results/' + encodeURIComponent(keyResultId)
             : '/objectives/' + encodeURIComponent(objectiveId) + '/key-results'
-        return await this.request(base + path, { method: keyResultId ? 'PATCH' : 'POST', body: JSON.stringify({ title }) })
+        return await this.request(base + path, { method: keyResultId ? 'PATCH' : 'POST', body: JSON.stringify({ title, ...details }) })
     }
 
     async linkTodoKeyResult(listId: string, taskId: string, keyResultId: string | null): Promise<{ ok: boolean }> {

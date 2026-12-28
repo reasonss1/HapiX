@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import type { TodoRole } from './todoWorkspace'
+import { TodoBatchStore } from './todoBatches'
 
 type AssignmentInput = {
     namespace: string
@@ -47,7 +48,10 @@ const columns = `id, namespace, list_id AS listId, task_id AS taskId, session_id
     role_id AS roleId, role_name AS roleName, role_description AS roleDescription`
 
 export class TodoAssignmentStore {
+    readonly batches: TodoBatchStore
+
     constructor(private readonly db: Database) {
+        this.batches = new TodoBatchStore(db)
         db.exec(`
             CREATE TABLE IF NOT EXISTS todo_assignments (
                 id TEXT PRIMARY KEY,
@@ -121,6 +125,13 @@ export class TodoAssignmentStore {
     list(namespace: string): TodoAssignmentRecord[] {
         return this.db.query<TodoAssignmentRecord, [string]>(`
             SELECT ${columns} FROM todo_assignments WHERE namespace = ? AND current = 1 AND primary_assignment = 1 ORDER BY updated_at DESC
+        `).all(namespace)
+    }
+
+    active(namespace: string): TodoAssignmentRecord[] {
+        return this.db.query<TodoAssignmentRecord, [string]>(`
+            SELECT ${columns} FROM todo_assignments WHERE namespace = ? AND current IN (1, 2)
+                AND completed_at IS NULL AND released_at IS NULL
         `).all(namespace)
     }
 
@@ -211,10 +222,10 @@ export class TodoAssignmentStore {
             if (prior) return prior
             const replaced = this.db.query(`
                 UPDATE todo_assignments SET current = 0
-                WHERE id = ? AND current = 1 AND completed_at IS NULL AND released_at IS NULL AND updated_at = ?
-            `).run(assignment.id, assignment.updatedAt)
+                WHERE id = ? AND current = ? AND completed_at IS NULL AND released_at IS NULL AND updated_at = ?
+            `).run(assignment.id, assignment.primaryAssignment ? 1 : 2, assignment.updatedAt)
             if (!replaced.changes) return { status: 'task_conflict' }
-            return this.insert(input)
+            return this.insert(input, assignment.primaryAssignment)
         }).immediate()
     }
 

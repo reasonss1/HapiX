@@ -7063,6 +7063,10 @@ export class SyncEngine {
         return await this.rpcGateway.updateAgentTool(machineId, tool)
     }
 
+    async todoAssistant(machineId: string, namespace: string, request: Parameters<RpcGateway['todoAssistant']>[2]) {
+        return await this.rpcGateway.todoAssistant(machineId, namespace, request)
+    }
+
     async getAgentAvailability(machineId: string): ReturnType<RpcGateway['getAgentAvailability']> {
         return await this.rpcGateway.getAgentAvailability(machineId)
     }

@@ -119,6 +119,8 @@ export interface ThreadStartParams {
     personality?: string;
     /** Client-supplied analytics classification persisted with the thread. */
     threadSource?: string;
+    /** An empty selection explicitly disables environment access. */
+    environments?: never[];
     ephemeral?: boolean;
     experimentalRawEvents?: boolean;
 }
@@ -126,6 +128,8 @@ export interface ThreadStartParams {
 export interface ThreadStartResponse {
     thread: {
         id: string;
+        ephemeral?: boolean;
+        environments?: unknown[] | null;
     };
     model: string;
     [key: string]: unknown;

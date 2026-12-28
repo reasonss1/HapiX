@@ -1,3 +1,4 @@
+import { TODO_ASSISTANT_TIMEOUT_MS, todoAssistantResponse, type TodoAssistantRequest } from '@hapi/protocol/todoPlanning'
 import { PluginResponseSchema, type PluginRequest, type PluginResponse } from '@hapi/protocol'
 import type { AgentFlavor, CodexCollaborationMode, CopilotAgentMode, PermissionMode } from '@hapi/protocol/types'
 import { AgentToolsResponseSchema, type AgentToolsResponse, type AgentToolId } from '@hapi/protocol/agentTools'
@@ -461,6 +462,15 @@ export class RpcGateway {
             return { success: false, error: 'Unexpected list-directory result' }
         }
         return result as RpcListDirectoryResponse
+    }
+
+    async todoAssistant(machineId: string, namespace: string, request: TodoAssistantRequest) {
+        const result = await this.rpcCall(
+            `${machineId}:${RPC_METHODS.TodoAssistant}`, request,
+            request.type === 'cancel' ? 5000 : TODO_ASSISTANT_TIMEOUT_MS + 10_000,
+            namespace,
+        )
+        return todoAssistantResponse.parse(result)
     }
 
     async getAgentAvailability(machineId: string): Promise<AgentAvailabilityResponse> {

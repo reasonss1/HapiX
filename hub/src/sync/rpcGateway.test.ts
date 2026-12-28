@@ -434,3 +434,29 @@ describe('device Ping', () => {
         await expect(gateway.pingMachine('machine-1', 'default')).rejects.toBeInstanceOf(RpcTargetMissingError)
     })
 })
+
+describe('planning device RPC', () => {
+    it('uses only the authenticated namespace and rejects malformed worker replies', async () => {
+        const registry = new RpcRegistry()
+        const method = `machine-1:${RPC_METHODS.TodoAssistant}`
+        const calls: unknown[] = []
+        const expected = { ok: true as const, text: '{"reply":"ready"}' }
+        let reply: unknown = expected
+        const socket = {
+            id: 'runner', connected: true, data: { namespace: 'owner' },
+            timeout: (timeout: number) => ({ emitWithAck: async (event: string, data: unknown) => {
+                calls.push({ timeout, event, data })
+                return JSON.stringify(reply)
+            } })
+        }
+        registry.register(socket as unknown as Socket, method)
+        const io = { of: () => ({ sockets: new Map([['runner', socket]]) }) } as unknown as Server
+        const gateway = new RpcGateway(io, registry)
+        const request = { type: 'plan' as const, id: crypto.randomUUID(), prompt: 'Draft a test plan' }
+        await expect(gateway.todoAssistant('machine-1', 'other', request)).rejects.toBeInstanceOf(RpcTargetMissingError)
+        await expect(gateway.todoAssistant('machine-1', 'owner', request)).resolves.toEqual(expected)
+        expect(calls).toEqual([{ timeout: 130_000, event: 'rpc-request', data: { method, params: JSON.stringify(request) } }])
+        reply = { ok: true, sessionId: 'should-not-be-a-session' }
+        await expect(gateway.todoAssistant('machine-1', 'owner', request)).rejects.toThrow()
+    })
+})

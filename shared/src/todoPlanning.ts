@@ -35,8 +35,30 @@ export type TodoPlanChatRequest = {
     context: string
     text: string
     intent: 'clarify' | 'draft'
+    priority?: 'batch'
 }
 
 export function isTodoPlanComplete(plan: TodoPlan): boolean {
     return Boolean(plan.scope.trim() && plan.steps.trim() && plan.acceptance.trim())
 }
+
+// The machine receives only text. No user-controlled workspace, shell, tools or provider settings.
+export const TODO_ASSISTANT_TIMEOUT_MS = 120_000
+export const TODO_ASSISTANT_PROMPT_LIMIT = 64_000
+export const TODO_ASSISTANT_RESULT_LIMIT = 32_000
+
+export const todoAssistantRequest = z.discriminatedUnion('type', [
+    z.object({
+        type: z.literal('plan'),
+        id: z.string().uuid(),
+        prompt: z.string().min(1).max(TODO_ASSISTANT_PROMPT_LIMIT),
+    }).strict(),
+    z.object({ type: z.literal('cancel'), id: z.string().uuid() }).strict(),
+])
+export type TodoAssistantRequest = z.infer<typeof todoAssistantRequest>
+
+export const todoAssistantResponse = z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), text: z.string().max(TODO_ASSISTANT_RESULT_LIMIT) }).strict(),
+    z.object({ ok: z.literal(false), reason: z.enum(['unsupported', 'busy', 'unavailable', 'cancelled', 'timeout']) }).strict(),
+])
+export type TodoAssistantResponse = z.infer<typeof todoAssistantResponse>

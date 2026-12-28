@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,7 +30,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
     ...await importOriginal<typeof import('@tanstack/react-router')>(),
     useNavigate: () => mocks.navigate,
-    Link: ({ children }: { children: React.ReactNode }) => <a href="#session">{children}</a>,
+    Link: ({ children, params, search }: {
+        children: React.ReactNode; params?: { sessionId: string }; search?: { messageId: string }
+    }) => <a href={params?.sessionId ? '/sessions/' + params.sessionId + (search?.messageId ? '#' + search.messageId : '') : '#'}>{children}</a>,
 }))
 vi.mock('@/lib/app-context', () => ({ useAppContext: () => ({ api: mocks, baseUrl: 'https://example.test' }) }))
 vi.mock('@/hooks/queries/useSessions', () => ({ useSessions: () => ({ sessions: [] }) }))
@@ -61,14 +64,16 @@ function mount(view: React.ReactNode) {
 }
 
 const defaultDevices: TodoDevice[] = [{ id: 'device-1', label: 'Office' }, { id: 'device-2', label: 'Home' }]
-function renderDetail(data: TodoDetailResponse) {
+function renderDetail(data: TodoDetailResponse, goal?: string) {
+    const approve = vi.fn().mockResolvedValue({ items: [{ ok: true }] })
+    const api = { ...mocks, todoDesk: { complete: approve } } as unknown as ApiClient
     const refresh = vi.fn().mockResolvedValue(undefined)
     const view = (devices: TodoDevice[]) => (
-        <TodoDetail api={mocks as unknown as ApiClient} listId="list" data={data}
+        <TodoDetail api={api} listId="list" data={data} goal={goal}
             search={{ assign: true }} devices={devices} refresh={refresh} />
     )
     const mounted = mount(view(defaultDevices))
-    return { ...mounted, setDevices: (devices: TodoDevice[]) => mounted.rerender(view(devices)) }
+    return { ...mounted, approve, setDevices: (devices: TodoDevice[]) => mounted.rerender(view(devices)) }
 }
 
 describe('Todo Web page', () => {
@@ -112,6 +117,7 @@ describe('Todo Web page', () => {
 
         expect(screen.queryByRole('combobox', { name: 'Agent session' })).toBeNull()
         fireEvent.change(await screen.findByRole('combobox', { name: 'Device' }), { target: { value: 'device-2' } })
+        fireEvent.click(screen.getByText('Directory, roles and instructions'))
         fireEvent.change(screen.getByRole('textbox', { name: 'Working directory (optional)' }), { target: { value: '/workspace/project' } })
         fireEvent.change(screen.getByRole('textbox', { name: 'Additional instructions' }), { target: { value: 'Check Linux' } })
         fireEvent.click(screen.getByRole('button', { name: 'Start task' }))
@@ -181,6 +187,16 @@ describe('Todo Web page', () => {
         expect(mocks.syncTodoOverview).toHaveBeenCalledTimes(1)
     })
 
+    it('clears the pending indicator on the first sync under StrictMode', async () => {
+        let finish!: (data: typeof overview) => void
+        mocks.syncTodoOverview.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+        mount(<StrictMode><TodoPage search={{ view: 'all' }} /></StrictMode>)
+        expect(await screen.findByText('Syncing tasks…')).toBeVisible()
+        finish(overview)
+        await waitFor(() => expect(screen.queryByText('Syncing tasks…')).toBeNull())
+        expect(mocks.syncTodoOverview).toHaveBeenCalledTimes(1)
+    })
+
     it('retains cached tasks when sync fails and lets the user retry', async () => {
         mocks.syncTodoOverview.mockRejectedValueOnce(new Error('Microsoft To Do is unavailable'))
         mount(<TodoPage search={{ view: 'all' }} />)
@@ -213,21 +229,74 @@ describe('Todo Web page', () => {
         expect(mocks.navigate).toHaveBeenCalledWith({ to: '/todos', search: { list: 'list', filter: 'open' } })
     })
 
-    it('allows manual completion while the assigned reply has not been selected', async () => {
+    it('separates destructive stop-and-complete from review for an unfinished turn', async () => {
         mocks.completeTodoTask.mockResolvedValue({ task: { ...task, status: 'completed' } })
         renderDetail({
             task: { ...task, assignment: { id: 'assignment', sessionId: 'idle', phase: 'indeterminate', updatedAt: 1 } },
             results: [{ id: 'reply', text: 'The retry passed', createdAt: 2 }],
         })
 
-        expect(screen.getByRole('button', { name: 'Use as result' })).toBeEnabled()
+        expect(screen.queryByRole('button', { name: 'Use as result' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Approve and sync' })).toBeNull()
         expect(screen.queryByRole('button', { name: 'Release assignment' })).toBeNull()
         expect(screen.queryByRole('button', { name: 'Continue task' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: 'Confirm completion' }))
+        fireEvent.click(screen.getByText('More actions'))
+        fireEvent.click(screen.getByRole('button', { name: 'Stop and mark complete' }))
         const dialog = screen.getByRole('dialog')
         expect(within(dialog).getByText(/queued or running work for this task will stop first/i)).toBeInTheDocument()
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm completion' }))
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and mark complete' }))
         await waitFor(() => expect(mocks.completeTodoTask).toHaveBeenCalledWith('list', 'task'))
+    })
+
+    it('shows the pending question and directs users to the participant who needs input', () => {
+        renderDetail({ task: { ...task, assignment: {
+            id: 'a', sessionId: 'primary', attentionSessionId: 'reviewer', phase: 'waiting', updatedAt: 1,
+            pendingReason: 'Keep the imported file?',
+        } } })
+        expect(screen.getByText('Keep the imported file?')).toBeVisible()
+        expect(screen.getByRole('link', { name: 'Respond in session' })).toHaveAttribute('href', '/sessions/reviewer')
+        expect(screen.queryByRole('button', { name: 'Approve and sync' })).toBeNull()
+    })
+
+    it('compares evidence with the confirmed plan and approves only the reviewed assignment', async () => {
+        const { approve } = renderDetail({
+            task: { ...task, assignment: {
+                id: 'a', sessionId: 'primary', phase: 'ready', updatedAt: 1, result: '12 tests passed.', resultMessageId: 'proof',
+            } },
+            results: [{ id: 'interim', text: 'Running tests.', createdAt: 0, selectable: false }],
+            confirmedPlan: plan,
+        })
+        expect(screen.getByRole('heading', { name: 'Acceptance criteria' })).toBeVisible()
+        expect(screen.getByText('12 tests passed.')).toBeVisible()
+        expect(screen.getByRole('link', { name: 'View source' })).toHaveAttribute('href', '/sessions/primary#proof')
+        expect(screen.getByRole('button', { name: 'Request changes' })).toBeEnabled()
+        fireEvent.click(screen.getByText(/Agent replies/))
+        expect(screen.queryByRole('button', { name: 'Use as result' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Approve and sync' }))
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve and sync' }))
+        await waitFor(() => expect(approve).toHaveBeenCalledWith([{ listId: 'list', taskId: 'task', assignmentId: 'a' }]))
+        expect(mocks.completeTodoTask).not.toHaveBeenCalled()
+    })
+
+    it('shows the pending review changed when a newer turn has replaced the visible one', async () => {
+        const { approve } = renderDetail({
+            task: { ...task, assignment: { id: 'a', sessionId: 'primary', phase: 'ready', updatedAt: 1 } },
+        })
+        approve.mockResolvedValueOnce({ items: [{ ok: false, error: 'task_conflict' }] })
+        expect(screen.getByText(/No final text received/)).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { name: 'Approve and sync' }))
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve and sync' }))
+        expect(await screen.findByText(/Refresh before approval/)).toBeVisible()
+        expect(mocks.completeTodoTask).not.toHaveBeenCalled()
+    })
+
+    it('includes the linked goal and checklist in the planning preview', async () => {
+        mocks.getTodoPlanning.mockResolvedValue({ revision: 0, plan, confirmed: null })
+        renderDetail({ task: { ...task, checklist: [{ id: 'step', isChecked: false, displayName: 'Test Linux' }] } },
+            'Reliability → Successful retries')
+        const dialog = await screen.findByRole('dialog', { name: 'Work plan' })
+        expect(dialog).toHaveTextContent('Reliability → Successful retries')
+        expect(dialog).toHaveTextContent('[ ] Test Linux')
     })
 
     it('retries the original failed delivery and asks for confirmation before releasing it', async () => {
@@ -235,7 +304,7 @@ describe('Todo Web page', () => {
         mocks.releaseTodoAssignment.mockRejectedValueOnce(new Error('network'))
         renderDetail({ task: { ...task, assignment: { id: 'assignment', sessionId: 'idle', phase: 'failed', updatedAt: 1 } } })
 
-        fireEvent.click(screen.getByRole('button', { name: 'Retry delivery' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Retry task' }))
         await waitFor(() => expect(mocks.retryTodoAssignment).toHaveBeenCalledWith('list', 'task'))
         const release = screen.getByRole('button', { name: 'Release assignment' })
         await waitFor(() => expect(release).toBeEnabled())
@@ -251,6 +320,6 @@ describe('Todo Web page', () => {
         renderDetail({ task: { ...task, assignment: { id: 'assignment', sessionId: 'idle', phase: 'released', updatedAt: 1 } } })
         expect(await screen.findByRole('button', { name: 'Start task' })).toBeEnabled()
         expect(screen.getByText('Assignment released')).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Retry delivery' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Retry task' })).toBeNull()
     })
 })
