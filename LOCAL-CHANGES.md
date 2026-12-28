@@ -4,6 +4,7 @@
 The `upstream` branch records the unmodified [tiann/hapi v0.37.3](https://github.com/tiann/hapi/tree/v0.37.3) baseline.
 Development takes place on `dev`, with stable changes on `main`.
 The references below describe earlier integration work and its original sources.
+For current features, see the [README](README.md). For a source checkout, development servers and focused tests, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Integration of upstream v0.37.3
 
@@ -58,7 +59,7 @@ to fetch it automatically. For separate build steps, run the following
 from the repository root.
 
 ```sh
-bun install --frozen-lockfile --ignore-scripts
+bun install --frozen-lockfile
 bun typecheck
 bun run test
 bun run gen:fixtures

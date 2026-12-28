@@ -1,6 +1,6 @@
 # HapiX 插件与待办开发
 
-在 [reasonss1/HapiX](https://github.com/reasonss1/HapiX) 的 `dev` 分支上开发。安装和启动见 [README](README.md)，用户配置见 [MCP 与 Skills 指南](docs/guide/plugins.md)。
+接入现成的 MCP 服务或 Skill 可直接按下面的步骤配置。想改 HapiX 的插件能力，先按[二次开发指南](DEVELOPMENT.md#准备源码)安装依赖，再用[模拟连接器做本地测试](#开发与检查)。完整配置说明见 [MCP 与 Skills 指南](docs/guide/plugins.md)。
 
 ## 两种接入方式
 
@@ -77,13 +77,22 @@ export HAPI_TODO_PLANNING_DEVICE_NAME='规划工作站'
 
 ## 开发与检查
 
+**改设备插件**　从[管理协议](shared/src/plugins.ts)找操作名，在 [Hub 路由](hub/src/web/routes/plugins.ts)检查设备归属和能力，再到 [Runner](cli/src/plugins/manager.ts) 看落盘行为。下面的测试使用临时目录和模拟设备，直接从仓库根目录运行。
+
 ```sh
-git clone --branch dev https://github.com/reasonss1/HapiX.git
-cd HapiX
-git switch -c feat/your-task
-bun install --frozen-lockfile
+bun run test:cli -- src/plugins/manager.test.ts src/plugins/hubTodo.test.ts
+bun run test:hub ./src/web/routes/plugins.test.ts
 ```
 
-按 [AGENTS.md](AGENTS.md) 选择检查范围。改动设备端插件时覆盖 CLI，改动连接器时核对命名空间隔离和只读工具范围。跨包修改运行 `bun run typecheck` 和 `bun run test`。
+**改待办桥接**　以 Agent 请求工具列表为例，设备侧 [createHubTodoMcpServer](cli/src/plugins/hubTodo.ts) 通过 `/cli/todo-mcp/tools` 请求 [Hub 路由](hub/src/web/routes/todoAgent.ts)。Hub 校验命名空间，并按 [AGENT_TODO_TOOLS](hub/src/web/todoMcp.ts) 筛选可见工具。调整工具范围时要同时测试工具发现和实际调用，确保 Agent 只能使用约定的只读工具。
+
+在装有 Node.js 的 Linux 或 macOS 上，可以用[桥接集成测试](hub/src/web/routes/todoAgent.integration.test.ts)运行一次真实的 `hapi todo-mcp` 调用。以下命令使用测试自带的模拟连接器，无需 Microsoft 登录或模型密钥。
+
+```sh
+unset HAPI_TEST_TODO_MCP_COMMAND
+HAPI_RUN_TODO_BRIDGE_TESTS=1 bun run test:hub ./src/web/routes/todoAgent.integration.test.ts
+```
+
+通过时，测试设备能读到模拟清单，看不到连接器提供的额外工具 `send-mail`。如果结果显示跳过，检查 `HAPI_RUN_TODO_BRIDGE_TESTS` 是否传给了测试进程。更多检查和 PR 流程见[贡献指南](CONTRIBUTING.md#choose-your-checks)。
 
 [原始设计草案](docs/design/plugins-todo.md) 记录了基于 [tiann/hapi](https://github.com/tiann/hapi) v0.36.0 的早期探索。历史提交与后续集成来源见 [LOCAL-CHANGES.md](LOCAL-CHANGES.md)。

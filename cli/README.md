@@ -1,6 +1,8 @@
-# hapi CLI
+# HapiX CLI and Runner
 
 Choose a supported coding agent from your terminal and control its sessions remotely through the hapi hub. See the [supported agents](../docs/guide/agents.md).
+
+To run a foreground Runner from source, see [local development](../DEVELOPMENT.md#本地联调). For device-side changes, start with [Runner commands](src/commands/runner.ts), the [Runner lifecycle](src/runner/run.ts) or [plugin management](src/plugins/manager.ts).
 
 ## What it does
 
@@ -384,8 +386,9 @@ Data is stored in `~/.hapi/` (or `$HAPI_HOME`):
 From the repo root:
 
 ```bash
-bun install
-bun run build:cli                 # Type-check the CLI; no executable output
+bun install --frozen-lockfile
+bun run build:cli                 # Type-check the CLI
+bun run download:tunwg            # Prepare the executable's tunnel dependency
 bun run --cwd cli build:exe       # Host-platform executable in cli/dist-exe/<target>/
 ```
 
@@ -452,5 +455,5 @@ the [upstream signing fix](https://github.com/oven-sh/bun/pull/39837).
 
 ## Related docs
 
-- `../hub/README.md`
-- `../web/README.md`
+- [Hub](../hub/README.md)
+- [Web](../web/README.md)

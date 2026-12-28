@@ -1,10 +1,49 @@
 # Contributing to HapiX
 
-HapiX is maintained at [reasonss1/HapiX](https://github.com/reasonss1/HapiX). Start a short-lived branch from `dev` and open your pull request against `dev`. Releases are promoted to `main`. The `upstream` branch tracks the last reviewed HAPI baseline.
+HapiX is a self-hosted control panel for coding agents. The React app talks to the Hub over HTTP and SSE. The Hub stores sessions in SQLite and coordinates Runners over Socket.IO. Runners start agents on machines that have access to the project.
 
-Preserve the `hapi` CLI, settings paths and API compatibility. When porting upstream changes, review the Web UI and workflows for promotions, third-party publishing and deployment changes. Run `bun run test:web -- src/lib/noUpstreamPromotions.test.ts` after integration.
+[中文二次开发指南](DEVELOPMENT.md) · [Web](web/README.md) · [Hub](hub/README.md) · [CLI and Runner](cli/README.md) · [Client API](docs/api/client-contract/index.md)
+
+## Start from your fork
+
+Fork [reasonss1/HapiX](https://github.com/reasonss1/HapiX) on GitHub. Keeping only the default branch in your fork is fine. Install Git, Bun 1.4.4, Node.js and Python 3.9+. The commands below use a POSIX shell. Replace `YOUR-ACCOUNT` with your GitHub username and choose a branch name for your change.
+
+```sh
+git clone https://github.com/YOUR-ACCOUNT/HapiX.git
+cd HapiX
+git remote add hapix https://github.com/reasonss1/HapiX.git
+git fetch hapix dev
+git switch --no-track -c feat/secretary-question hapix/dev
+bun install --frozen-lockfile
+bun run test:web -- src/components/SessionSecretaryPanel.test.tsx
+```
+
+The test renders the session secretary with simulated messages. It needs no running Hub, agent credentials or Microsoft account. To try another feature, pick a [focused check](#choose-your-checks). For a local UI, run `bun run dev` on a clean development machine and open the URL printed by Vite. This starts the Hub on port 3006 and Vite with network access. On a shared machine or one already running HapiX, follow the [loopback setup with separate ports and data](DEVELOPMENT.md#本地联调).
+
+### Send your change
+
+[Check your Git identity and staged files](#protect-local-data-before-publishing), run the relevant tests and commit your change. With the remote names above, `git push -u origin HEAD` publishes your branch to **your fork**. Open a pull request with **base `reasonss1/HapiX:dev`**. Include the problem, how to reproduce it, the change and the checks you ran. Use sample data in screenshots and logs.
+
+Maintainers promote stable changes to `main`. The `upstream` branch records the last reviewed HAPI baseline. Preserve the `hapi` command, settings paths and API compatibility. When porting upstream changes, review the Web UI and workflows for promotions, third-party publishing and deployment changes. Run `bun run test:web -- src/lib/noUpstreamPromotions.test.ts` after integration.
+
+## Choose your checks
+
+Run commands from the repository root. Paths passed to a workspace test are relative to that workspace.
+
+| Change | Example check |
+| --- | --- |
+| Web component | `bun run test:web -- src/routes/todo-suggestions.test.tsx` and `bun run typecheck:web` |
+| Hub API | `bun run test:hub ./src/web/routes/plugins.test.ts` and `bun run typecheck:hub` |
+| CLI or Runner | `bun run test:cli -- src/plugins/manager.test.ts` and `bun run typecheck:cli` |
+| Shared protocol or cross-package behavior | `bun run typecheck` and `bun run test` |
+| Documentation | `bun run --cwd docs docs:build` and check links and anchors, including standalone Markdown files |
+| Native clients | Use the [iOS](ios/README.md) or [Android](android/README.md) toolchain and checks |
+
+For changes covered by the [fixture workflow](.github/workflows/fixtures.yml), run `bun run gen:fixtures` and include any generated changes under `shared/fixtures/`. See [AGENTS.md](AGENTS.md) for protocol and review conventions.
 
 ## Protect local data before publishing
+
+Before your first commit, check `git config user.email`. If needed, copy your noreply address from [GitHub email settings](https://github.com/settings/emails) and set it with `git config --local user.email` followed by that address. This limits the change to this checkout.
 
 Use Git and Python 3.9+ on development machines. The root `bun install` normally installs local privacy checks. If you disabled install scripts, or after updating the checks, run `bun run privacy:install`. The installer keeps existing hooks intact and warns about a custom `core.hooksPath`. For an existing hook manager, chain `python3 -I -B scripts/privacy_guard.py` with the matching argument below and propagate any nonzero exit. The push check needs the original Git input on stdin.
 
@@ -69,28 +108,6 @@ Have an idea to improve HapiX? Open an issue with:
 - The problem it solves
 - Any implementation ideas you have
 
-## Getting Started
-
-1. Fork and clone the repository
-2. Install Bun 1.4.4, then install dependencies from the repo root:
-   ```bash
-   bun install
-   ```
-3. Start development:
-   ```bash
-   bun run dev
-   ```
-
-See the [README](README.md) for more build options.
-
-From the repo root, `bun typecheck` checks CLI, Hub, Web, and Relay;
-`bun run test` runs CLI/Web Vitest and Hub/Shared/Relay Bun tests. Native
-toolchains and checks are documented in [iOS](ios/README.md) and
-[Android](android/README.md).
-
-For documentation changes, run `bun run --cwd docs docs:build` and check
-affected links and anchors in the generated site.
-
 ## Questions?
 
-If you have questions, feel free to open an issue. We're here to help!
+Open a [HapiX issue](https://github.com/reasonss1/HapiX/issues) and include the step where you got stuck.

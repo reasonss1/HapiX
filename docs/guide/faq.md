@@ -310,11 +310,8 @@ See [Why HAPI](./why-hapi.md) for detailed comparison.
 
 ### How can I contribute?
 
-Visit our [GitHub repository](https://github.com/tiann/hapi) to:
-- Report issues
-- Submit pull requests
-- Suggest features
+Fork [reasonss1/HapiX](https://github.com/reasonss1/HapiX), start a branch from `dev` and target `dev` in your pull request. The [contributor guide](https://github.com/reasonss1/HapiX/blob/main/CONTRIBUTING.md) includes setup commands and tests you can run with sample data.
 
 ### Where do I report bugs?
 
-Open an issue on [GitHub Issues](https://github.com/tiann/hapi/issues).
+Open a [HapiX issue](https://github.com/reasonss1/HapiX/issues) with steps to reproduce the problem. Remove private messages, tokens and device details from any screenshots or logs.

@@ -1,6 +1,6 @@
-# hapi-web
+# HapiX Web
 
-React Mini App / PWA for monitoring and controlling hapi sessions.
+React Mini App and PWA for viewing sessions and controlling coding agents. Start with the [source walkthrough](../DEVELOPMENT.md) or [contributor setup](../CONTRIBUTING.md#start-from-your-fork).
 
 ## What it does
 
@@ -40,7 +40,8 @@ See `src/router.tsx` for route definitions.
 
 - `/` - Redirect to /sessions.
 - `/sessions` - Session list.
-- `/sessions/$sessionId` - Chat interface.
+- `/sessions/$sessionId` - Chat and the [session secretary](src/components/SessionSecretaryPanel.tsx).
+- `/todos` - [Microsoft To Do workspace](src/routes/todo.tsx) for triage, OKRs, suggestions, dispatch and review.
 - `/sessions/new` - Create new session.
 - `/sessions/$sessionId/files` - File browser with git status.
 - `/sessions/$sessionId/file` - File viewer with diff support.
@@ -55,6 +56,7 @@ See `src/router.tsx` for route definitions.
 - `/settings/voice/voices` - Full-page voice picker.
 - `/settings/voice/advanced` - Voice persona, tuning, and diagnostics.
 - `/settings/machines` - Machine management and runner status.
+- `/settings/codex-sources` - [Managed Codex model sources](src/routes/settings/codex-sources.tsx) for the Hub owner.
 - `/settings/plugins` - Connect MCP servers and install Skills on an opted-in Runner.
 - `/settings/storage` - SQLite storage sizes for the hub owner.
 - `/settings/usage` - Cache-aware token usage dashboard for the hub owner.
@@ -221,13 +223,14 @@ React 19 + Vite + TanStack Router/Query + Tailwind + @assistant-ui/react + xterm
 
 ## Development
 
-From the repo root:
+Run the following from the repository root to start Vite with a Hub already listening on `127.0.0.1:3006`.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run dev:web
 ```
 
+Vite proxies `/api` and `/socket.io` to the Hub. Set `VITE_HUB_PROXY` to change the target. For a loopback-only setup on separate ports, see [local development](../DEVELOPMENT.md#本地联调).
 
 If testing in Telegram, set:
 
@@ -242,16 +245,16 @@ Unit tests run under vitest + jsdom:
 bun run test:web
 ```
 
-End-to-end browser tests for the scratchlist component (real Chromium, real
-`inert` focus blocking, real localStorage round-trips) live at the repo root
-under `e2e/`:
+Browser tests live under [e2e](../e2e/). Install Chromium once. The [To Do spec](../e2e/todo-desk.spec.ts) exercises triage, inline OKR planning, review and dispatch with mocked Hub responses.
 
 ```bash
+bun x --no-install playwright install chromium
+bun run test:e2e -- todo-desk.spec.ts
 bun run test:e2e          # headless
 bun run test:e2e:ui       # Playwright UI mode (debug)
 ```
 
-The spec drives a Vite-served fixture page (`web/e2e-fixtures/scratchlist-fixture.html`)
+The scratchlist spec drives a Vite-served fixture page (`web/e2e-fixtures/scratchlist-fixture.html`)
 that mounts the production `ScratchlistPanel` in isolation, so no hub /
 auth / socket setup is required.
 

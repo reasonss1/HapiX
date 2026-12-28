@@ -3,7 +3,9 @@
 Choose where the integration should run.
 
 - **Settings → Plugins** manages MCP services and Skills on a specific Runner. Pick the device and either Codex or Claude Code. Start a new session after changing the configuration.
-- **To Do** uses the [Hub connection](#share-the-hubs-to-do-connection-across-devices) to share Microsoft To Do across devices in one namespace. This works even when device plugin management is off.
+- **To Do** uses the [Hub connection](#share-microsoft-to-do-through-the-hub) to share Microsoft To Do across devices in one namespace. This works even when device plugin management is off.
+
+To extend either integration, see the [plugin development guide and local tests (中文)](https://github.com/reasonss1/HapiX/blob/main/PLUGIN_DEVELOPMENT.md#开发与检查).
 
 ## Enable management on a trusted Runner
 
@@ -33,7 +35,7 @@ Codex waits for enabled HapiX device MCP plugins to initialize before starting a
 
 ### Microsoft To Do and multiple topics
 
-#### Share the Hub's To Do connection across devices
+#### Share Microsoft To Do through the Hub
 
 Set these environment variables on the Hub and restart it.
 
@@ -67,7 +69,7 @@ Compare possible duplicates and choose a primary task to fold the others in Hapi
 
 #### Draft goals and plans
 
-Set `HAPI_TODO_PLANNING_DEVICE_NAME` on the Hub to the unique name of a trusted Runner in the same namespace. Restart the Hub and update the planning Runner. It needs the `todo-assistant` capability and a configured Codex App Server with ephemeral, environment-free threads. The Runner receives task context, draft text and recent discussion. It uses a private temporary directory with tools disabled. Planning conversations stay in To Do. If the device is unavailable or incompatible, you can still write a plan manually. Hourly analysis is opt-in. To initially enable it on a new installation, set `HAPI_TODO_AUTO_ANALYSIS=1`. Saved preferences take precedence.
+Set `HAPI_TODO_PLANNING_DEVICE_NAME` on the Hub to the unique name of a trusted Runner in the same namespace. Restart the Hub and update the planning Runner. It needs the `todo-assistant` capability and a configured Codex App Server with ephemeral, environment-free threads. The Runner receives task context, draft text and recent discussion. It uses a private temporary directory with tools disabled. Planning conversations stay in To Do. If the device is unavailable or incompatible, you can still write a plan manually. Automatic analysis is opt-in and defaults to once a day when enabled. To initially enable it on a new installation, set `HAPI_TODO_AUTO_ANALYSIS=1`. Saved preferences take precedence.
 
 Select tasks across lists in the OKR tab, draft a goal with the assistant and edit it before accepting. A task can belong to one key result at a time. Check the warning before moving linked tasks. You can reopen a saved draft or see the drafting history under an adopted goal. Set a period and track each key result manually or enter a baseline, current value, target and unit. Lower targets are supported. Completing tasks updates the task count separately from the measured outcome.
 

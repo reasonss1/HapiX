@@ -2,7 +2,9 @@
 
 HapiX 是一个可自托管的多设备 AI 编程中台。你可以在手机上把 Microsoft To Do 里的任务交给工作站上的 Codex，打开会话秘书看它跑到了哪一步，最后回到待办页验收成果。
 
-[本机快速开始](#在本机跑起来) · [接入其他设备](#接入其他设备) · [插件管理](#插件管理) · [待办工作台](#microsoft-to-do-工作台) · [会话秘书](#会话秘书) · [设备与模型](#设备与模型)
+**想用 HapiX**　[本机安装](#在本机跑起来) · [接入设备](#接入其他设备) · [插件](#插件管理) · [待办与 OKR](#microsoft-to-do-工作台) · [会话秘书](#会话秘书) · [模型源](#设备与模型)
+
+**想改 HapiX**　[第一次跑源码](#第一次跑源码) · [二次开发指南](DEVELOPMENT.md) · [开发插件](PLUGIN_DEVELOPMENT.md) · [Contributing in English](CONTRIBUTING.md)
 
 <p align="center">
   <a href="assets/readme/plugins.png"><img src="assets/readme/plugins.png" width="32%" alt="插件管理，按设备和 Agent 配置 MCP 服务与 Skills"></a>
@@ -13,6 +15,30 @@ HapiX 是一个可自托管的多设备 AI 编程中台。你可以在手机上�
 *从左到右依次是插件管理、待办工作台和会话秘书。截图使用示例数据，点击可放大。*
 
 HapiX 基于 [tiann/hapi](https://github.com/tiann/hapi) 独立维护，保留 `hapi` 命令和 `~/.hapi` 数据目录。网页版移除了上游原生 App 推广和赞助提示，仍可通过 [PWA](docs/guide/pwa.md) 添加到手机主屏幕。
+
+## 第一次跑源码
+
+HapiX 使用 TypeScript 和 Bun 工作区。React 网页负责交互，Hub 用 Hono 提供 API、用 SQLite 存储数据，Runner 在设备上启动 Agent。你可以单独改其中一层。
+
+第一次动手，先跑会话秘书的组件测试。它使用模拟会话，无需启动 Hub、登录 Microsoft 或配置模型。准备 Git、[Bun](https://bun.sh/) 1.4.4、Node.js 和 Python 3.9+。准备提 PR 的开发者可以直接从 [Fork 步骤](CONTRIBUTING.md#start-from-your-fork) 开始。
+
+```sh
+git clone --branch dev https://github.com/reasonss1/HapiX.git
+cd HapiX
+bun install --frozen-lockfile
+bun run test:web -- src/components/SessionSecretaryPanel.test.tsx
+```
+
+看到 `SessionSecretaryPanel.test.tsx` 通过后，就可以改[会话秘书侧栏](web/src/components/SessionSecretaryPanel.tsx)，再运行最后一条命令看结果。开发时可以直接运行源码，无需先打包可执行文件。
+
+| 你想做什么 | 下一步 |
+| --- | --- |
+| 跟着例子改第一个功能 | [给会话秘书增加一种进度问法](DEVELOPMENT.md#给会话秘书增加一种问法) |
+| 没有 Microsoft 账号，想体验待办和 OKR 的交互 | [用示例任务跑浏览器测试](DEVELOPMENT.md#用示例数据跑浏览器测试) |
+| 在浏览器里调试，保留已有中台 | [单独启动开发版 Hub、Web 和 Runner](DEVELOPMENT.md#本地联调) |
+| 改 OKR、任务派发、模型源或设备管理 | [按功能找代码和测试](DEVELOPMENT.md#按功能找代码) |
+| 把自己的工具接给 Agent | [先选设备插件或 Hub 连接器](PLUGIN_DEVELOPMENT.md#两种接入方式) |
+| 开发自己的客户端 | [登录、REST、SSE 和消息格式](docs/api/client-contract/index.md) |
 
 ## 插件管理
 
@@ -115,6 +141,6 @@ hapi runner status
 
 `main` 保存稳定版本，`dev` 用于日常开发和集成，`upstream` 保留上次集成的未修改上游代码，当前基线为 [tiann/hapi v0.37.3](https://github.com/tiann/hapi/tree/v0.37.3)。HapiX 独立管理版本号。
 
-从仓库根目录运行 `bun run dev` 启动 Hub 与 Web 开发服务。检查代码可用 `bun run typecheck` 和 `bun run test`。另见 [集成记录](LOCAL-CHANGES.md)、[插件开发](PLUGIN_DEVELOPMENT.md)、[构建与发布](docs/guide/internal-releases.md)。
+欢迎用 [Issue](https://github.com/reasonss1/HapiX/issues) 提交复现步骤或讨论新功能。想贡献改动，请从 `dev` 开分支，向 `reasonss1/HapiX` 的 `dev` 提交 PR。详见[贡献流程](CONTRIBUTING.md)、[上游集成记录](LOCAL-CHANGES.md)和[构建与发布](docs/guide/internal-releases.md)。
 
 本项目采用 [AGPL-3.0-only](LICENSE) 许可证。感谢 HAPI 上游及其贡献者。CLI 中源自 Happy 的代码及其许可证见 [NOTICE](cli/NOTICE)。

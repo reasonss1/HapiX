@@ -4,6 +4,8 @@ description: "Install HapiX, start the Hub and open your first coding session in
 
 # Quick Start
 
+Working on the source? [Set up a fork and run a component test](https://github.com/reasonss1/HapiX/blob/main/CONTRIBUTING.md#start-from-your-fork) without a Hub or agent account. For separate local ports and data, follow the [development guide (中文)](https://github.com/reasonss1/HapiX/blob/main/DEVELOPMENT.md#本地联调).
+
 <Steps>
 
 ## Install HapiX

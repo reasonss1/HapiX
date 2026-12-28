@@ -1,6 +1,6 @@
-# hapi-hub
+# HapiX Hub
 
-Telegram bot + HTTP API + realtime updates for hapi hub.
+The Hub stores sessions, coordinates Runners and serves the HTTP API. See the [source walkthrough](../DEVELOPMENT.md) and [contributor setup](../CONTRIBUTING.md#start-from-your-fork).
 
 ## What it does
 
@@ -109,10 +109,10 @@ For web/native clients + CLI, you can omit TELEGRAM_BOT_TOKEN.
 To enable Telegram, set TELEGRAM_BOT_TOKEN and HAPI_PUBLIC_URL, start the hub, open `/app`
 in the bot chat, and bind the Mini App with `CLI_API_TOKEN:<namespace>` when prompted.
 
-From source:
+From the repository root, use the [isolated setup](../DEVELOPMENT.md#本地联调) if another Hub is running. For a fresh environment with default ports, run the following commands.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run dev:hub
 ```
 
@@ -120,6 +120,16 @@ bun run dev:hub
 
 The following is an overview. See the [client contract](../docs/api/client-contract/index.md)
 for request/response shapes and error semantics, and `src/web/routes/` for all endpoints.
+
+### HapiX extensions
+
+| Entry point | Responsibility |
+| --- | --- |
+| [`/api/todo`](src/web/routes/todo.ts) | [Connector configuration](../PLUGIN_DEVELOPMENT.md), task lists, OKRs, planning, suggestions and dispatch |
+| [`/cli/todo-mcp`](src/web/routes/todoAgent.ts) | Namespace-scoped, read-only tools for the device CLI |
+| [`/api/machines/:id/plugins`](src/web/routes/plugins.ts) | Validate an operation and forward it to the selected Runner |
+| [`/api/codex-sources`](src/web/routes/codexSources.ts) | Configure model sources and synchronize selected models with devices |
+| [`/api/runner-enrollment`](src/web/routes/runnerEnrollment.ts) | Issue and redeem one-time Runner enrollment codes |
 
 ### Authentication (`src/web/routes/auth.ts`, `src/web/routes/bind.ts`)
 

@@ -1,10 +1,9 @@
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
-  title: 'HAPI',
-  description: 'Control your AI agents from anywhere',
+  title: 'HapiX',
+  description: 'Build and run a self-hosted control panel for coding agents',
   base: '/docs/',
-  sitemap: { hostname: 'https://hapi.run/docs/' },
   // Developer notes for the native apps; linked from ios/ and android/ READMEs, not published.
   srcExclude: ['native-chat-scrolling.md', 'native-chat-scroll-profile.md', 'performance/**'],
 
@@ -17,7 +16,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Quick Start', link: '/guide/quick-start' },
-      { text: 'Web App', link: 'https://app.hapi.run', target: '_blank' }
+      { text: 'Contribute', link: 'https://github.com/reasonss1/HapiX/blob/main/CONTRIBUTING.md' }
     ],
 
     sidebar: [
@@ -37,6 +36,7 @@ export default defineConfig({
           { text: 'How it Works', link: '/guide/how-it-works' },
           { text: 'Session List', link: '/guide/session-list' },
           { text: 'Composer', link: '/guide/composer' },
+          { text: 'Plugins, Skills and To Do', link: '/guide/plugins' },
           { text: 'Conversation History', link: '/guide/conversation-history' },
           { text: 'Import Local Sessions', link: '/guide/import-local-sessions' },
           { text: 'Peer Sessions', link: '/guide/peer-sessions' },
@@ -65,6 +65,15 @@ export default defineConfig({
         ]
       },
       {
+        text: 'Development',
+        items: [
+          { text: 'Build from source', link: '/guide/installation#build-hapix-from-source' },
+          { text: 'Contributing', link: 'https://github.com/reasonss1/HapiX/blob/main/CONTRIBUTING.md' },
+          { text: '二次开发指南', link: 'https://github.com/reasonss1/HapiX/blob/main/DEVELOPMENT.md' },
+          { text: '插件开发', link: 'https://github.com/reasonss1/HapiX/blob/main/PLUGIN_DEVELOPMENT.md' }
+        ]
+      },
+      {
         text: 'API',
         items: [
           { text: 'Native Companion Contract', link: '/api/native-companion-contract' },
@@ -86,7 +95,7 @@ export default defineConfig({
     ],
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/tiann/hapi' }
+      { icon: 'github', link: 'https://github.com/reasonss1/HapiX' }
     ],
 
     footer: {
