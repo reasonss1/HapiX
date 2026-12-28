@@ -124,6 +124,33 @@ try {
     $manager = Join-Path $root 'runner.ps1'
     $configPath = Join-Path $root 'runner.json'
     $stopFile = Join-Path $root 'stopped'
+    & {
+        $updateOwner = '101'
+        $updateTarget = '0.37.4'
+        $managementPath = Join-Path $root 'management.lock'
+        function Get-ItemProperty { @{ PROCESSOR_ARCHITECTURE = 'AMD64'; CurrentBuildNumber = '22631' } }
+        function Get-RunnerState { @{ pid = 102 } }
+        function Get-CustomArchive {
+            $userLease = Open-Exclusive $managementPath
+            Assert-True ($null -ne $userLease) 'Automatic download blocked manual management'
+            try {
+                if ($manualStop) { [IO.File]::WriteAllText($stopFile, '') }
+            } finally { $userLease.Dispose() }
+        }
+        [IO.File]::WriteAllText($configPath, '{}')
+        foreach ($manualStop in $true, $false) {
+            $script:management = Open-Exclusive $managementPath
+            try {
+                Assert-Rejected { Install-Binary '0.37.4' 'jwt' $true } 'changed during download'
+                Assert-True ([IO.File]::Exists($stopFile) -eq $manualStop) 'Lost manual stop'
+                Assert-True ($null -ne $script:management) 'Missing management lock after download'
+            } finally {
+                if ($script:management) { $script:management.Dispose() }
+                [IO.File]::Delete($stopFile)
+            }
+        }
+        [IO.File]::Delete($configPath)
+    }
     $env:CODEX_HOME = Join-Path $root '.codex'
     $null = [IO.Directory]::CreateDirectory($env:CODEX_HOME)
     $native = Join-Path $env:CODEX_HOME 'config.toml'
@@ -230,6 +257,44 @@ exit $testLoginExit
     Assert-Rejected { Install-Runner $saved } 'namespace'
     $Action = 'Upgrade'
     function Install-Binary { '0.37.4' }
+    & {
+        $updateOwner = '101'
+        $updateTarget = '0.37.4'
+        $updateTicket = 'fixture-ticket'
+        $origin = Get-HubOrigin $saved.hub
+        function Get-RunnerState { @{ pid = 101; httpPort = 32000; startedWithApiUrl = $origin; startedWithCliVersion = '0.37.3' } }
+        function Test-ConnectionToRunner { $true }
+        function Test-Codex { throw 'Automatic upgrades must not install Codex' }
+        function Invoke-RestMethod {
+            param($Method, $Uri, $Body)
+            Assert-True ($Uri -ceq 'http://127.0.0.1:32000/prepare-update') 'Unexpected update destination'
+            Assert-True (($Body | ConvertFrom-Json).ticket -ceq $updateTicket) 'Missing switch ticket'
+            @{ ready = $ready }
+        }
+        $ready = $false
+        Assert-Rejected { Install-Runner $saved } 'busy'
+        Assert-True (![IO.File]::Exists($stopFile)) 'Busy Runner stopped'
+        $ready = $true
+        $updateTarget = '0.37.5'
+        Assert-Rejected { Install-Runner $saved } 'no longer applies'
+        $updateTarget = '0.37.4'
+        $updateOwner = '999'
+        Assert-Rejected { Install-Runner $saved } 'no longer applies'
+        $updateOwner = '101'
+        Assert-Rejected { Assert-AutoUpgrade $saved '0.37.4' $false } 'no longer applies'
+        & {
+            $script:restored = $false
+            function Start-ManagedRunner { [IO.File]::WriteAllText($stopFile, ''); throw 'launch failed' }
+            function Start-Process { $script:restored = $true }
+            Assert-Rejected { Install-Runner $saved } 'launch failed'
+            Assert-True ($script:restored -and ![IO.File]::Exists($stopFile)) 'Automatic rollback did not restart the previous Runner'
+            Assert-True (([IO.File]::ReadAllText($configPath) | ConvertFrom-Json).version -eq $saved.version) 'Automatic rollback lost the previous version'
+        }
+        Install-Runner $saved
+        $upgraded = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+        Assert-True ($upgraded.version -eq '0.37.4' -and $upgraded.roots[0] -eq $saved.roots[0]) 'Upgrade lost workspace'
+        Save-Atomic $configPath ($saved | ConvertTo-Json)
+    }
     & {
         function Start-ManagedRunner { [IO.File]::WriteAllText($stopFile, ''); throw 'policy denial' }
         function Start-Process { $script:unexpectedStart = $true }

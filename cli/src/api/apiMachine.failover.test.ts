@@ -224,6 +224,27 @@ describe('ApiMachineClient hub entry failover', () => {
         }
     })
 
+    it('only accepts update hints from the primary machine socket', () => {
+        process.env.HAPI_API_FALLBACK_URLS = 'https://fallback.example'
+        const created = trackSockets()
+        const client = new ApiMachineClient('cli-token', makeMachine('release'))
+        const notify = vi.fn()
+        client.setRPCHandlers({ onRunnerRelease: notify, requestShutdown: vi.fn(), spawnSession: vi.fn(), stopSession: vi.fn() })
+        try {
+            client.connect()
+            expect(created[0].options.auth).toMatchObject({ runnerReleaseSync: true })
+            created[0].fire('runner:release', '1.2.3')
+            expect(notify).toHaveBeenCalledWith('1.2.3')
+            created[0].fire('disconnect')
+            expect(notify).toHaveBeenLastCalledWith(null)
+            for (let i = 0; i < DEFAULT_FAILOVER_AFTER; i++) fireConnectError(created[0])
+            expect(notify.mock.calls).toEqual([['1.2.3'], [null], [null]])
+            expect(created[1].options.auth).not.toHaveProperty('runnerReleaseSync')
+            created[1].fire('runner:release', '1.3.0')
+            expect(notify).not.toHaveBeenCalledWith('1.3.0')
+        } finally { client.shutdown() }
+    })
+
     it('rebuilds the socket on the fallback origin after the 5th consecutive connect failure', () => {
         process.env.HAPI_API_FALLBACK_URLS = 'https://fallback-a.example,https://fallback-b.example'
         const created = trackSockets()

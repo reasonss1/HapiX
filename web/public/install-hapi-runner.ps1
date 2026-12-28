@@ -134,7 +134,21 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
             }
             $tag = "v$HubVersion"
             Write-Host "Downloading the Hub's Windows x64 Runner $tag..."
+            if ($updateTarget) {
+                # Let the user stop or uninstall the Runner during a slow download.
+                $snapshot = [IO.File]::ReadAllText($configPath)
+                $script:management.Dispose()
+                $script:management = $null
+            }
             Get-CustomArchive $HubVersion $Jwt $zip
+            if ($updateTarget) {
+                $script:management = Open-Exclusive (Join-Path $root 'management.lock')
+                if (!$script:management -or [IO.File]::Exists($stopFile) -or
+                    [IO.File]::ReadAllText($configPath) -cne $snapshot -or
+                    [string](Get-RunnerState).pid -cne $updateOwner) {
+                    throw 'Runner changed during download.'
+                }
+            }
         } else {
             $release = Get-RunnerRelease $HubVersion
             $asset = Get-ReleaseAsset $release $architecture $build
@@ -151,7 +165,9 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
         $candidate = Join-Path $stage 'hapi.exe'
         try {
             $entry = $archive.GetEntry('hapi.exe')
-            if (!$entry) { throw 'Missing hapi.exe in Runner archive.' }
+            if (!$entry -or ($Custom -and ($archive.Entries.Count -ne 1 -or $entry.Length -gt 1GB))) {
+                throw 'Invalid Windows Runner archive.'
+            }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $candidate)
         } finally { $archive.Dispose() }
         $version = $tag.Substring(1)
@@ -453,6 +469,35 @@ function Get-HubVersion($Health = (Invoke-Hub '/health')) {
     return [version]$version
 }
 
+# A push supplies only a version. Trust the locally paired HTTPS origin and
+# the current installation, and reserve an idle switch after the download.
+function Assert-AutoUpgrade($Previous, [version]$Version, [bool]$Custom) {
+    $state = Get-RunnerState
+    if (!$Previous.custom -or !$Previous.visibleSupervisor -or !$Custom -or
+        $Version.ToString() -cne $updateTarget -or $Version -le [version]$Previous.version -or
+        !$state.pid -or "$($state.pid)" -cne $updateOwner -or
+        $state.startedWithCliVersion -ne $Previous.version -or
+        (Get-HubOrigin $state.startedWithApiUrl) -ne $origin -or
+        [IO.File]::Exists($stopFile) -or [IO.File]::Exists((Join-Path $root 'data/disable-runner-auto-update'))) {
+        throw 'Automatic update no longer applies to this Runner.'
+    }
+}
+
+function Reserve-AutoUpgrade($Previous, [string]$Jwt) {
+    $health = Invoke-Hub '/health'
+    Assert-AutoUpgrade $Previous (Get-HubVersion $health) $health.capabilities.customWindowsX64Runner
+    $state = Get-RunnerState
+    $port = [int]$state.httpPort
+    if ("$($state.pid)" -cne $updateOwner -or $port -lt 1 -or $port -gt 65535 -or
+        !(Test-ConnectionToRunner $Jwt $Previous)) {
+        throw 'Runner registration changed during download.'
+    }
+    $response = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/prepare-update" `
+        -Body (@{ ticket = $updateTicket } | ConvertTo-Json -Compress) -ContentType 'application/json' `
+        -MaximumRedirection 0 -TimeoutSec 5 -UseBasicParsing
+    if ($response.ready -ne $true) { throw 'Runner is busy. Update deferred.' }
+}
+
 function Install-Runner($Previous) {
     if (!$Previous -and [IO.File]::Exists($manager)) {
         throw 'An existing runner.ps1 has no enrollment record. Check the installation directory before retrying.'
@@ -460,6 +505,7 @@ function Install-Runner($Previous) {
     $health = Invoke-Hub '/health'
     $version = Get-HubVersion $health
     $custom = $health.capabilities.customWindowsX64Runner -eq $true
+    if ($updateTarget) { Assert-AutoUpgrade $Previous $version $custom }
     if ($Previous.custom -and !$custom) { throw 'The Hub no longer offers a custom Windows build. Keeping the installed Runner.' }
     if ($Previous) { $env:CODEX_HOME = $Previous.codexHome }
     elseif (!$env:CODEX_HOME) { $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex' }
@@ -472,7 +518,7 @@ function Install-Runner($Previous) {
     }
     Assert-ProjectRoots $roots
     if ($Action -eq 'Install') { Confirm-Enrollment $roots }
-    $bin = Test-Codex -InstallIfNeeded
+    $bin = if ($updateTarget) { $Previous.codexBin } else { Test-Codex -InstallIfNeeded }
     if ($Action -eq 'Upgrade') { $token = Get-PlainToken $Previous.credential }
     else { $token = Get-InstallToken }
     $jwt = Get-Login $token
@@ -495,10 +541,19 @@ function Install-Runner($Previous) {
     $startupAttempted = $false
     if ($Previous) {
         $previousScript = [IO.File]::ReadAllText($manager)
-        Stop-ManagedRunner $Previous
+        if ($updateTarget) { Reserve-AutoUpgrade $Previous $jwt }
+        try { Stop-ManagedRunner $Previous }
+        catch {
+            if ($updateTarget -and !$wasStopped) {
+                # The supervisor lock prevents a duplicate if the old one is still alive.
+                [IO.File]::Delete($stopFile)
+                Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WorkingDirectory $root
+            }
+            throw
+        }
     }
     try {
-        Save-Atomic $manager ([IO.File]::ReadAllText($PSCommandPath))
+        if (!$updateTarget) { Save-Atomic $manager ([IO.File]::ReadAllText($PSCommandPath)) }
         Save-Atomic $configPath ($next | ConvertTo-Json)
         # Retire legacy startup entries. New enrollments do not create a shortcut.
         if ($Previous -and !$Previous.visibleSupervisor) { Set-LoginShortcut $false }
@@ -513,9 +568,9 @@ function Install-Runner($Previous) {
         $launchFailed = $startupAttempted -and [IO.File]::Exists($stopFile)
         Stop-ManagedRunner $next
         if ($Previous) {
-            Save-Atomic $manager $previousScript
+            if (!$updateTarget) { Save-Atomic $manager $previousScript }
             Save-Atomic $configPath ($Previous | ConvertTo-Json)
-            if (!$wasStopped -and !$launchFailed) {
+            if (!$wasStopped -and (!$launchFailed -or $updateTarget)) {
                 [IO.File]::Delete($stopFile)
                 Start-Process -FilePath $powerShell -ArgumentList $launchArguments -WorkingDirectory $root
             }
@@ -619,6 +674,13 @@ if ($env:OS -ne 'Windows_NT') { throw 'Run this script in native Windows PowerSh
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if ($identity.IsSystem -or ![Environment]::UserInteractive) { throw 'Run as the signed-in Windows user.' }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$updateTarget = $env:HAPI_UPDATE_TARGET
+$updateOwner = $env:HAPI_UPDATE_PID
+$updateTicket = $env:HAPI_UPDATE_TICKET
+$env:HAPI_UPDATE_TARGET = $null
+$env:HAPI_UPDATE_PID = $null
+$env:HAPI_UPDATE_TICKET = $null
+if ($updateTarget -and ($Action -ne 'Upgrade' -or !$updateTicket -or !$updateOwner)) { throw 'Invalid automatic update request.' }
 $pairingCode = $env:HAPI_ENROLLMENT_CODE
 $env:HAPI_ENROLLMENT_CODE = $null
 $root = Join-Path $env:LOCALAPPDATA 'HAPI-Runner'

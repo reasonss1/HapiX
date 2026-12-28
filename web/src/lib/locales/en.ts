@@ -1826,6 +1826,8 @@ export default {
   'settings.machines.enrollment.windows': 'Open Windows PowerShell in an approved project folder. Running the command grants the Hub access to this folder and installs Codex CLI if needed. Multiple folders require confirmation. The Runner uses a visible window. Sign-in startup is off by default. The Hub can browse projects, start sessions and receive selected history. Keep the install command private.',
   'settings.machines.enrollment.copy': 'Copy install command',
   'settings.machines.enrollment.command': 'HapiX install command',
+  'settings.machines.tools.autoUpgrade': 'Automatic Runner updates after all sessions close',
+  'settings.machines.enrollment.autoUpgrade': 'Managed Windows and Linux x64 Runners can automatically install verified updates from this Hub when no sessions are running.',
   'settings.machines.enrollment.instructions': 'In Terminal on the Linux device, open the directory you want to add and run this command. It installs HapiX, adds Node.js and Codex if needed, and starts the Runner.',
   'settings.machines.enrollment.noSource': 'No Codex source is configured. Setup will send no API key. Sign in to Codex locally or add and sync a source.',
   'settings.machines.enrollment.sourceActive': 'New devices will receive the API key for {name} with default model {model}. Wait for “Synced” before starting a new Codex session.',

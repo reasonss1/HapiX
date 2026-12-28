@@ -32,6 +32,8 @@ export const MACHINE_CAPABILITIES = {
     ForkArchivedCodex: 'fork-archived-codex',
     AgentAvailability: RPC_METHODS.AgentAvailability,
     TodoAssistant: RPC_METHODS.TodoAssistant,
+    // Optional, only set by supervised installations with the local updater.
+    RunnerReleaseSync: 'runner-release-sync',
     AgentToolUpdates: 'agent-tool-updates',
     /** Agent tool status and refresh are limited to Codex. */
     CodexAgentToolUpdates: 'codex-agent-tool-updates',

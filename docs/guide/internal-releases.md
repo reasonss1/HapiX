@@ -18,6 +18,20 @@ Ask the device's agent to activate the verified binary using its existing instal
 
 After activation, verify that the device is online, advertises `agent-tool-updates`, and can inspect agent versions. Existing sessions keep their running code; they are not upgraded in place.
 
+## Automatic Runner updates
+
+The Hub announces its version when a managed Runner connects or reconnects. An offline device catches up on its next connection. The device checks for a newer numeric release, downloads the matching build from its paired Hub and verifies the size, SHA-256 digest and executable version. It waits for its sessions to finish and checks again immediately before switching. If the new Runner fails to register, the installer attempts to restore the previous version. Failed updates wait at least ten minutes before retrying the same release.
+
+This applies to Windows x64 installations with the visible HapiX supervisor and Linux x64 installations with the enrollment-managed systemd user service and Node.js. Standalone binaries, npm installations, custom services and the Hub itself keep their existing upgrade procedure.
+
+Older devices need one manual upgrade to receive future releases. On Linux, run the installation command from **Settings → Devices** again in the enrolled project directory. On Windows, run the following in PowerShell with the account that installed the Runner.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Upgrade
+```
+
+Check **Settings → Devices** for the current version and automatic update indicator. To opt out, set `HAPI_RUNNER_AUTO_UPDATE=0` in the supervisor environment or create an empty file named `disable-runner-auto-update` in the Runner's HAPI home. On Windows the directory is `%LOCALAPPDATA%\HAPI-Runner\data`. Restart the Runner after changing the setting.
+
 ## Build a new internal release
 
 Every release must have a strictly newer numeric HapiX version, including installer hotfixes and releases that change only the Hub or Runner. Increment the patch version for fixes.

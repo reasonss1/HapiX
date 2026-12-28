@@ -1,4 +1,5 @@
 import type { BackgroundTask, CodexCollaborationMode, PermissionMode } from '@hapi/protocol/types'
+import { APP_VERSION } from '@hapi/protocol/buildInfo'
 import type { Store, StoredMachine, StoredSession } from '../../../store'
 import type { CodexSourceSync } from '../../../config/codexSources'
 import type { RpcRegistry } from '../../rpcRegistry'
@@ -163,6 +164,9 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
     if (authorizedMachineId) {
         socket.join(`machine:${authorizedMachineId}`)
         if (auth?.clientType === 'machine-scoped') {
+            // Releases restart the Hub. Replay the current release on every
+            // authorized handshake so offline devices catch up on reconnect.
+            if (auth.runnerReleaseSync === true) socket.emit('runner:release', APP_VERSION)
             deps.codexSources?.connect(socket, authorizedMachineId, auth.codexSourceSync === true)
         }
     }

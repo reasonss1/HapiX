@@ -75,6 +75,7 @@ async function setup(t, {
         };
         createRunnerEnrollmentSystemd = () => ({
             inspect: async () => systemd ? { ...systemd, pid: systemd.active ? state.pid : null } : null,
+            canSwitch: async () => systemd?.killMode === 'process',
             checkOverrides: async () => {
                 if (systemd.conflictingOverride) throw new Error('Custom systemd ExecStart')
             },
@@ -510,3 +511,49 @@ test('leaves a running service online when a custom command conflicts', async t 
     await assert.rejects(h.api.main(), /Custom systemd ExecStart/)
     assert.equal(h.calls.some(([action]) => action === 'service-stop' || action === 'service-install'), false)
 })
+
+async function autoUpgradeFixture(t, { ready = true, killMode = 'process' } = {}) {
+    const f = await customBuildFixture(t)
+    const current = join(f.home, 'runner-cli/builds', 'a'.repeat(64), 'hapi')
+    await fs.mkdir(dirname(current), { recursive: true })
+    await fs.rename(f.old, current)
+    await fs.unlink(f.active)
+    await fs.symlink(current, f.active)
+    const { sandbox } = f
+    sandbox.legacyExecutable = current
+    sandbox.state.httpPort = 32000
+    sandbox.systemd = { owned: true, active: true, enabled: true, killMode }
+    sandbox.process.argv = ['node', 'installer', '--auto-upgrade']
+    Object.assign(sandbox.process.env, { HAPI_UPDATE_PID: '123', HAPI_UPDATE_TARGET: '0.36.6', HAPI_UPDATE_TICKET: 'ticket' })
+    vm.runInContext("runnerVersion = async () => releaseVersion", sandbox)
+    const original = sandbox.fetch
+    sandbox.fetch = async (url, options) => {
+        if (url !== 'http://127.0.0.1:32000/prepare-update') return original(url, options)
+        assert.equal(options.body, '{"ticket":"ticket"}')
+        assert.equal(options.headers.Authorization, undefined)
+        assert.equal(options.redirect, 'error')
+        f.calls.push(['reserve'])
+        return { ok: true, json: async () => ({ ready }) }
+    }
+    return { ...f, current }
+}
+
+test('auto upgrade verifies the custom build, reserves after download and keeps exact flags', async t => {
+    const f = await autoUpgradeFixture(t)
+    await f.api.main()
+    const steps = f.calls.map(row => row[0])
+    assert.ok(steps.indexOf('download') < steps.indexOf('reserve'))
+    assert.ok(steps.indexOf('reserve') < steps.indexOf('service-stop'))
+    assert.deepEqual(Array.from(f.calls.find(row => row[0] === 'start')[2]), f.sandbox.state.startedWithArgv.slice(2))
+    assert.equal(await fs.realpath(f.active), f.staged)
+    assert.equal(f.sandbox.process.env.HAPI_UPDATE_TICKET, undefined)
+})
+
+for (const [reason, options] of [['busy', { ready: false }], ['unsafe unit', { killMode: 'control-group' }]]) {
+    test('auto upgrade leaves the existing service untouched when ' + reason, async t => {
+        const f = await autoUpgradeFixture(t, options)
+        await assert.rejects(f.api.main(), /busy|safely switch/)
+        assert.equal(f.calls.some(row => row[0] === 'service-stop'), false)
+        assert.equal(await fs.realpath(f.active), f.current)
+    })
+}

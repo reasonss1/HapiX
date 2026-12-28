@@ -1528,6 +1528,8 @@ export default {
   'settings.machines.enrollment.windows': 'Откройте Windows PowerShell в одобренной папке проекта. Команда разрешает доступ к текущей папке и при необходимости установит Codex CLI. Несколько папок требуют подтверждения. Runner работает в видимом окне. Автозапуск по умолчанию отключён. Hub может просматривать проекты, запускать сессии и получать выбранную историю. Не передавайте команду другим.',
   'settings.machines.enrollment.copy': 'Скопировать команду установки',
   'settings.machines.enrollment.command': 'Команда установки HapiX',
+  'settings.machines.tools.autoUpgrade': 'Runner обновляется автоматически после завершения всех сеансов.',
+  'settings.machines.enrollment.autoUpgrade': 'Управляемые установщиком Runner для Windows и Linux x64 автоматически устанавливают проверенные обновления с этого Hub после завершения всех сеансов.',
   'settings.machines.enrollment.instructions': 'Только для Linux. Перейдите в нужный каталог и выполните команду. Существующие рабочие каталоги сохраняются, а Runner обновляется до сборки с этого Hub. Если доступен systemd, настраивается автозапуск. Требуется Node.js 18 или новее.',
   'settings.machines.enrollment.oneTime': 'Одноразовый код подключения в команде действителен 10 минут.',
   'settings.machines.enrollment.manual': 'Введите токен доступа к серверу, когда его запросит терминал.',

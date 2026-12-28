@@ -66,6 +66,14 @@ describe('MachineAgentTools', () => {
         vi.restoreAllMocks()
     })
 
+    it('shows automatic Runner updates only for installations advertising support', () => {
+        const { unmount } = renderTools({ capabilities: [MACHINE_CAPABILITIES.RunnerReleaseSync] })
+        expect(screen.getByText(en['settings.machines.tools.autoUpgrade'])).toBeTruthy()
+        unmount()
+        renderTools({ capabilities: [] })
+        expect(screen.queryByText(en['settings.machines.tools.autoUpgrade'])).toBeNull()
+    })
+
     it('shows a compatible build hint and skips the status request on a legacy Runner', () => {
         renderTools({ capabilities: [MACHINE_CAPABILITIES.AgentToolUpdates] })
         expect(screen.getByText('HapiX runner 0.36.0')).toBeTruthy()

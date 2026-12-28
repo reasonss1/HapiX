@@ -188,6 +188,7 @@ export function RunnerEnrollment(props: {
             ) : null}
             <div id={panelId} hidden={!expanded} className="mt-3 space-y-2">
                 <p className="text-sm text-[var(--app-hint)]">{t(platform === 'windows' ? 'settings.machines.enrollment.windows' : 'settings.machines.enrollment.instructions')}</p>
+                <p className="text-xs text-[var(--app-hint)]">{t('settings.machines.enrollment.autoUpgrade')}</p>
                 <p className="text-xs text-[var(--app-hint)]">
                     {t(props.createRunnerEnrollment ? 'settings.machines.enrollment.oneTime' : 'settings.machines.enrollment.manual')}
                 </p>

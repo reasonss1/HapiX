@@ -1,4 +1,6 @@
 import { feature } from 'bun:bundle';
+import linuxInstaller from '../../../web/public/install-hapi-runner.cjs' assert { type: 'file' };
+import windowsInstaller from '../../../web/public/install-hapi-runner.ps1' assert { type: 'file' };
 
 import difftasticArchiveLicense from '../../tools/archives/difftastic-LICENSE' assert { type: 'file' };
 import ripgrepArchiveLicense from '../../tools/archives/ripgrep-LICENSE' assert { type: 'file' };
@@ -93,6 +95,7 @@ async function selectEmbeddedAssets(): Promise<EmbeddedAsset[]> {
         ]);
         return [
             ...COMMON_ASSETS,
+            asset('tools/runner-upgrade.cjs', linuxInstaller),
             asset('tools/archives/difftastic-x64-linux.tar.gz', difftasticX64Linux),
             asset('tools/archives/ripgrep-x64-linux.tar.gz', ripgrepX64Linux),
             asset('tools/tunwg/tunwg', tunwgX64Linux)
@@ -111,6 +114,7 @@ async function selectEmbeddedAssets(): Promise<EmbeddedAsset[]> {
         ]);
         return [
             ...COMMON_ASSETS,
+            asset('tools/runner-upgrade.ps1', windowsInstaller),
             asset('tools/archives/difftastic-x64-win32.tar.gz', difftasticX64Win32),
             asset('tools/archives/ripgrep-x64-win32.tar.gz', ripgrepX64Win32),
             asset('tools/tunwg/tunwg.exe', tunwgX64Win32)

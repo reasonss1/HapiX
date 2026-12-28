@@ -1824,6 +1824,8 @@ export default {
   'settings.machines.enrollment.windows': '在获批的项目目录中打开 Windows PowerShell。执行命令即授权此中台访问当前目录。自动按需安装 Codex CLI，涉及多个目录时需另行确认。Runner 会在可见窗口中运行，默认不随登录启动。中台可浏览项目、启动会话并接收你选择导入的历史。请勿分享安装命令。',
   'settings.machines.enrollment.copy': '复制安装命令',
   'settings.machines.enrollment.command': 'HapiX 安装命令',
+  'settings.machines.tools.autoUpgrade': 'Runner 自动更新已启用，所有会话结束后升级。',
+  'settings.machines.enrollment.autoUpgrade': '由安装器托管的 Windows 和 Linux x64 设备会在没有运行中会话时，自动安装本中台提供并通过校验的 Runner 更新。',
   'settings.machines.enrollment.instructions': '在 Linux 设备上进入要添加的目录，再运行此命令。它会安装 HapiX，按需补齐 Node.js 和 Codex，并启动 Runner。',
   'settings.machines.enrollment.noSource': '未配置 Codex 模型源，安装时不会下发 API 密钥。可在设备上登录 Codex，或添加模型源并同步。',
   'settings.machines.enrollment.sourceActive': '新设备将自动接收 {name} 的 API 密钥，默认模型为 {model}。等设备显示「已同步」后新建 Codex 会话。',

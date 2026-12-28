@@ -364,3 +364,26 @@ describe('the app-level ping', () => {
         expect(() => socket.handlers.get('ping')?.(undefined)).not.toThrow()
     })
 })
+
+describe('Runner release notifications', () => {
+    it('sends the installed version on every authorized opt-in machine connection only', async () => {
+        const { APP_VERSION } = await import('@hapi/protocol/buildInfo')
+        const store = new Store(':memory:')
+        const machine = store.machines.getOrCreateMachine('release-device', { host: 'test' }, null, 'default')
+        function connect(namespace: string, clientType: string, runnerReleaseSync: boolean) {
+            const socket = new FakeCliSocket()
+            socket.data.namespace = namespace
+            socket.handshake.auth = { machineId: machine.id, clientType, runnerReleaseSync }
+            registerCliHandlers(socket as unknown as CliSocketWithData, {
+                io: fakeIo, store, rpcRegistry: anyRegistry, terminalRegistry: anyRegistry
+            })
+            return socket.emitted.filter(item => item.event === 'runner:release').map(item => item.data)
+        }
+        try {
+            for (let i = 0; i < 2; i++) expect(connect('default', 'machine-scoped', true)).toEqual([APP_VERSION])
+            expect(connect('other', 'machine-scoped', true)).toEqual([])
+            expect(connect('default', 'session-scoped', true)).toEqual([])
+            expect(connect('default', 'machine-scoped', false)).toEqual([])
+        } finally { store.close() }
+    })
+})

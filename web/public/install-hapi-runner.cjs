@@ -269,6 +269,10 @@ function createRunnerEnrollmentSystemd({
 
     return {
         available, inspect, install, ensureBoot, uninstall, restore,
+        async canSwitch(name) {
+            const { stdout } = await systemctl('show', name, '--property=KillMode', '--value')
+            return stdout.trim() === 'process'
+        },
         checkOverrides: workspaceOverrides,
         start: (hapiHome) => manage(hapiHome, 'start'),
         stop: (hapiHome) => manage(hapiHome, 'stop'),
@@ -774,12 +778,13 @@ async function restartRunner(previous, selected, state, context, directory, root
         throw new Error('The active Runner’s saved Hub credentials differ from this setup command.')
     }
 
-    const nextFlags = workspaceFlags(flags, directory, roots)
+    const nextFlags = directory === null ? flags : workspaceFlags(flags, directory, roots)
     if (startup) {
         // Reject custom commands before disrupting a running service. Install
         // checks again after stopping in case the files changed.
         await startup.systemd.checkOverrides(startup.previous, { hapiHome, runner: selected.runner, flags: nextFlags })
     }
+    await context.reserve?.()
     if (startup?.previous.owned) await startup.systemd.stop(hapiHome)
     else await stopManagedRunner(hapiHome, state, previous)
     try {
@@ -923,12 +928,70 @@ async function exposeRunnerCommand(prefix, hapiHome, env) {
     console.log('Start Codex with this installation: ' + quoted + ' codex')
 }
 
+async function autoUpgrade(hapiHome, target, owner, ticket, env) {
+    const settingsPath = join(hapiHome, 'settings.json')
+    const prefix = join(hapiHome, 'runner-cli')
+    const systemd = createRunnerEnrollmentSystemd({ runCommand: execute, env, platform: process.platform })
+    await exclusive(join(hapiHome, 'runner-enrollment.lock'), async () => {
+        const settings = await readSettings(settingsPath)
+        const hub = hubOrigin(settings.apiUrl || settings.serverUrl)
+        const accessToken = settings.cliApiToken
+        const state = await runningRunner(hapiHome)
+        const service = await systemd.inspect(hapiHome)
+        if (!service?.owned || !service.active || !service.enabled || service.conflict ||
+            !state?.pid || String(state.pid) !== owner || service.pid !== state.pid ||
+            !settings.machineId || settings.machineId !== state.startedWithMachineId ||
+            !accessToken || hubOrigin(state.startedWithApiUrl) !== hub ||
+            !ticket || !versionPattern.test(target) || !versionPattern.test(state.startedWithCliVersion) ||
+            compareVersions(target, state.startedWithCliVersion) <= 0) {
+            throw new Error('Automatic update no longer applies to this Runner.')
+        }
+        const previous = await runnerExecutable(state.pid)
+        const base = join(prefix, 'builds') + '/'
+        if (!previous?.startsWith(base) || !/^[0-9a-f]{64}\/hapi$/.test(previous.slice(base.length)) ||
+            await fs.realpath(join(prefix, 'bin', 'hapi')) !== previous) {
+            throw new Error('Not the active enrollment build.')
+        }
+        const { token: jwt } = await request(hub, '/api/auth', { accessToken })
+        if (!jwt) throw new Error('No Hub authorization.')
+        async function verifyRelease() {
+            const health = await hubHealth(hub)
+            if (health.appVersion !== target || health.capabilities?.customLinuxX64Runner !== true) {
+                throw new Error('The offered Linux release is no longer available.')
+            }
+        }
+        await verifyRelease()
+        const manifest = await readCustomRunnerBuild(hub, jwt, target)
+        const runner = await installCustomRunner(prefix, hub, jwt, manifest)
+        if (await runnerVersion(runner, null, env) !== target) throw new Error('Runner version mismatch.')
+        const reserve = async () => {
+            await verifyRelease()
+            const current = await systemd.inspect(hapiHome)
+            const latest = await runningRunner(hapiHome)
+            const port = state.httpPort
+            if (!current?.active || !current.owned || !current.enabled || current.pid !== state.pid || current.content !== service.content ||
+                latest?.pid !== state.pid || latest.httpPort !== port || await runnerExecutable(state.pid) !== previous ||
+                !Number.isSafeInteger(port) || port < 1 || port > 65535 ||
+                !await onlineMachine(hub, jwt, settings.machineId, state.pid)) {
+                throw new Error('Runner changed during download.')
+            }
+            if (!await systemd.canSwitch(service.name)) throw new Error('Cannot safely switch this service.')
+            const result = await request('http://127.0.0.1:' + port, '/prepare-update', { ticket })
+            if (result.ready !== true) throw new Error('Runner busy. Update deferred.')
+        }
+        // Use exactly the enrolled flags. Background upgrades never add cwd,
+        // change the Codex installation, redeem codes or opt into autostart.
+        const context = { hapiHome, hub, jwt, accessToken, env, settingsPath, reserve }
+        await restartRunner(previous, { runner, version: target, activate: true, custom: true },
+            state, context, null, [], prefix, { systemd, previous: service })
+    })
+}
+
 async function main() {
     if (process.platform !== 'linux') throw new Error('One-click device enrollment supports Linux only.')
     if (Number(process.versions.node.split('.')[0]) < 18) throw new Error('Run the shell installer from the HapiX Devices page to prepare Node.js.')
     const [url, code] = process.argv.slice(2)
     if (!url) throw new Error('Provide the HapiX Hub URL. Copy the command from the HapiX Devices page.')
-    const hub = hubOrigin(url)
     const hapiHome = resolve(process.env.HAPI_HOME?.replace(/^~/, homedir()) || join(homedir(), '.hapi'))
     const env = { ...process.env, HAPI_HOME: hapiHome }
     delete env.CLI_API_TOKEN
@@ -936,6 +999,15 @@ async function main() {
     delete env.HAPI_CLI_EXECUTABLE
     delete env.HAPI_RUNNER_HANDOFF_FROM_PID
 
+    if (url === '--auto-upgrade') {
+        const { HAPI_UPDATE_TARGET: target, HAPI_UPDATE_PID: owner, HAPI_UPDATE_TICKET: ticket } = env
+        for (const key of ['HAPI_UPDATE_TARGET', 'HAPI_UPDATE_PID', 'HAPI_UPDATE_TICKET']) {
+            delete env[key]
+            delete process.env[key]
+        }
+        return autoUpgrade(hapiHome, target, owner, ticket, env)
+    }
+    const hub = hubOrigin(url)
     const directory = await fs.realpath(process.cwd())
     const settingsPath = join(hapiHome, 'settings.json')
     const prefix = join(hapiHome, 'runner-cli')

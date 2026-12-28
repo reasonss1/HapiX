@@ -48,6 +48,7 @@ import { resolveWorkspaceRoots } from '@/utils/workspaceRoot';
 import { hashRunnerCliApiToken, hashRunnerExtraHeaders } from './runnerIdentity';
 import { readRuntimes, runtimeMayBeAlive, runtimeAuthHash } from '@/codex/shared/registry';
 import { readWindowsProcessTable } from '@/utils/windowsProcessStop';
+import { managedReleaseSync } from './releaseSync';
 import { coalesceStopRequests } from './stopSessionRequests';
 import { scheduleCursorModelsPrewarm } from '@/modules/common/cursorModelsPrewarm';
 import { isLinkedGitWorktree } from '@/utils/isLinkedGitWorktree';
@@ -1200,7 +1201,17 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       }
     };
 
-    spawnSession = createSpawnDeduplicator(spawnSessionOnce);
+    let spawning = 0;
+    let stopping = 0;
+    const releases = managedReleaseSync(() => spawning > 0 || stopping > 0 ||
+      pidToTrackedSession.size > 0 || persistedResumeProcesses.size > 0);
+    spawnSession = createSpawnDeduplicator(async options => {
+      if (releases?.switching()) {
+        return { type: 'error', childStarted: false, errorMessage: 'Runner upgrade in progress. Retry shortly.' };
+      }
+      spawning++;
+      try { return await spawnSessionOnce(options); } finally { spawning--; }
+    });
     for (const [pid, record] of persistedResumeProcesses) {
       const verified = pidToRequestedSessionId.get(pid) === record.requestedSessionId;
       existingSessionIdByChildPid.set(pid, record.requestedSessionId);
@@ -1768,10 +1779,12 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       opts?: { processStartMarker?: string }
     ): Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'> => {
       const intentional = markIntentionalStop(sessionId);
+      stopping++;
       const terminated = new Set<number>();
       try {
         return await attemptStopSession(sessionId, opts, terminated);
       } finally {
+        stopping--;
         for (const pid of intentional.marked) {
           if (!(intentional.withExitListener.has(pid) && terminated.has(pid))) intentionallyStoppedPids.delete(pid);
         }
@@ -1832,6 +1845,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     // Start control server
     const { port: controlPort, stop: stopControlServer } = await startRunnerControlServer({
       getChildren: getCurrentChildren,
+      prepareUpdate: releases?.reserve,
       stopSession,
       spawnSession,
       requestShutdown: () => requestShutdown('hapi-cli'),
@@ -1914,6 +1928,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             workspaceRoots,
             startedCliMtimeMs: startedWithCliMtimeMs,
             asRunner: true,
+            runnerReleaseSync: Boolean(releases),
         }),
         runnerState: initialRunnerState
       }),
@@ -1937,6 +1952,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     apiMachine.setRPCHandlers({
       spawnSession,
       stopSession,
+      onRunnerRelease: releases?.notify,
       requestShutdown: () => requestShutdown('hapi-app')
     });
 
@@ -2206,6 +2222,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
     const cleanupAndShutdown = async (source: 'hapi-app' | 'hapi-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
       logger.debug(`[RUNNER RUN] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
 
+      releases?.notify(null);
       // Clear health check interval
       if (restartOnStaleVersionAndHeartbeat) {
         clearInterval(restartOnStaleVersionAndHeartbeat);

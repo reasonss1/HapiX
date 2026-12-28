@@ -113,6 +113,7 @@ type MachineRpcHandlers = {
         opts?: { processStartMarker?: string }
     ) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>
     requestShutdown: () => void
+    onRunnerRelease?: (version: string | null) => void
 }
 
 interface PathExistsRequest {
@@ -183,6 +184,7 @@ export function resolveFailoverThreshold(envValue: string | undefined): number {
 }
 
 export class ApiMachineClient {
+    private onRunnerRelease?: MachineRpcHandlers['onRunnerRelease']
     private socket!: Socket<ServerToClientEvents, ClientToServerEvents>
     private keepAliveInterval: NodeJS.Timeout | null = null
     private keepAliveStartTimeout: ReturnType<typeof setTimeout> | null = null
@@ -656,7 +658,8 @@ export class ApiMachineClient {
         return this.pathPolicy.isWithinSpawnRoots(resolvedCwd)
     }
 
-    setRPCHandlers({ spawnSession, stopSession, requestShutdown }: MachineRpcHandlers): void {
+    setRPCHandlers({ spawnSession, stopSession, requestShutdown, onRunnerRelease }: MachineRpcHandlers): void {
+        this.onRunnerRelease = onRunnerRelease
         this.rpcHandlerManager.registerHandler(RPC_METHODS.ForkArchivedCodex, async (raw: unknown) => {
             const request = ForkArchivedCodexRequestSchema.parse(raw)
             const { forkArchivedCodex } = await import('@/codex/shared/archivedFork')
@@ -851,6 +854,7 @@ export class ApiMachineClient {
                 token: this.token,
                 clientType: 'machine-scoped' as const,
                 machineId: this.machine.id,
+                ...(this.onRunnerRelease && this.activeEntryIndex === 0 ? { runnerReleaseSync: true } : {}),
                 codexSourceSync: true
             },
             path: '/socket.io/',
@@ -860,6 +864,10 @@ export class ApiMachineClient {
             ...buildSocketIoExtraHeaderOptions()
         })
 
+        const connection = this.socket
+        connection.on('runner:release', version => {
+            if (connection === this.socket && this.activeEntryIndex === 0) this.onRunnerRelease?.(version)
+        })
         this.socket.on('codex-source:sync', async (config, ack) => {
             if (typeof ack !== 'function') return
             ack(await applyManagedCodexSource(this.machine.id, this.token, config))
@@ -915,6 +923,7 @@ export class ApiMachineClient {
         })
 
         this.socket.on('disconnect', () => {
+            if (connection === this.socket) this.onRunnerRelease?.(null)
             logger.debug('[API MACHINE] Disconnected from bot')
             this.rpcHandlerManager.onSocketDisconnect()
             this.stopKeepAlive()
@@ -1069,6 +1078,7 @@ export class ApiMachineClient {
         this.stopKeepAlive()
         // The old socket's listeners are dropped on purpose: after rotation
         // they would only observe the abandoned entry's lifecycle.
+        this.onRunnerRelease?.(null)
         this.socket.removeAllListeners()
         this.socket.close()
         this.rpcHandlerManager.onSocketDisconnect()

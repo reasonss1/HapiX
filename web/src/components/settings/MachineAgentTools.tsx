@@ -139,6 +139,9 @@ export function MachineAgentTools({ api, machine }: { api: ApiClient | null; mac
             <div className="text-[var(--app-hint)]">
                 {t('settings.machines.tools.runnerVersion', { version: machine.metadata?.happyCliVersion ?? '—' })}
             </div>
+            {machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.RunnerReleaseSync) ? (
+                <p className="text-[var(--app-hint)]">{t('settings.machines.tools.autoUpgrade')}</p>
+            ) : null}
             {!supported ? (
                 <p className="text-[var(--app-hint)]">
                     {t('settings.machines.tools.runnerRequired', { addDevice: t('settings.machines.enrollment.add') })}

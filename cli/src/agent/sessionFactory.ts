@@ -14,7 +14,7 @@ import { runtimePath } from '@/projectPath'
 import { getInvokedCwd } from '@/utils/invokedCwd'
 import { getProcessStartMarker } from '@/utils/process'
 import { readWorktreeEnv } from '@/utils/worktreeEnv'
-import { CURRENT_MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
 import { exportHapiSessionEnv } from '@/agent/hapiSessionEnv'
 import packageJson from '../../package.json'
 
@@ -83,6 +83,7 @@ export function buildMachineMetadata(options?: {
      * (#1108 bot Major).
      */
     asRunner?: boolean
+    runnerReleaseSync?: boolean
 }): MachineMetadata {
     const installedCliMtimeMs = getInstalledCliMtimeMs()
     const startedCliMtimeMs = options?.startedCliMtimeMs ?? installedCliMtimeMs
@@ -107,7 +108,9 @@ export function buildMachineMetadata(options?: {
     return {
         ...base,
         runnerWorkingDirectory,
-        capabilities: [...CURRENT_MACHINE_CAPABILITIES],
+        capabilities: options.runnerReleaseSync
+            ? [...CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES.RunnerReleaseSync]
+            : [...CURRENT_MACHINE_CAPABILITIES],
         ...(typeof startedCliMtimeMs === 'number' ? { startedCliMtimeMs } : {}),
         ...(typeof installedCliMtimeMs === 'number' ? { installedCliMtimeMs } : {}),
         // Always boolean so hub merge can clear a prior true on unsupervised restart.

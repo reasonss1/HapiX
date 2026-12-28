@@ -13,12 +13,14 @@ import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/rpcTyp
 
 export function startRunnerControlServer({
   getChildren,
+  prepareUpdate,
   stopSession,
   spawnSession,
   requestShutdown,
   onHappySessionWebhook
 }: {
   getChildren: () => TrackedSession[];
+  prepareUpdate?: (ticket: string) => boolean;
   stopSession: (sessionId: string) => Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'>;
   spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   requestShutdown: () => void;
@@ -55,6 +57,11 @@ export function startRunnerControlServer({
 
       return { status: 'ok' as const };
     });
+
+    // The bundled installer requests a short idle window after verification.
+    typed.post('/prepare-update', {
+      schema: { body: z.object({ ticket: z.string().uuid() }) }
+    }, async ({ body }) => ({ ready: prepareUpdate?.(body.ticket) === true }));
 
     // List all tracked sessions
     typed.post('/list', {

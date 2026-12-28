@@ -1,3 +1,8 @@
+declare module '*.ps1' {
+    const path: string;
+    export default path;
+}
+
 declare module '*.cjs' {
     const path: string;
     export default path;

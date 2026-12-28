@@ -235,6 +235,8 @@ export type MachineUpdateStateAck = {
 }
 
 export interface ServerToClientEvents {
+    /** A hint only. Installers get the manifest and binary from their paired Hub. */
+    'runner:release': (version: string) => void
     'codex-source:sync': (data: CodexSourceConfig, ack: (receipt: CodexSourceReceipt) => void) => void
     update: (data: Update, ack?: (response: CancelQueuedMessageAck & { accepted?: boolean }) => void) => void
     'rpc-request': (data: { method: string; params: string }, callback: (response: string) => void) => void

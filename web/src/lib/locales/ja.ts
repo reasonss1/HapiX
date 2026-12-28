@@ -1594,6 +1594,8 @@ export default {
   'settings.machines.enrollment.windows': '必要に応じて Codex CLI を自動インストールします。コマンド実行で現在のフォルダーへのアクセスを許可します。許可されたプロジェクトフォルダーで Windows PowerShell を開いてください。Hub と全フォルダーを確認すると、Runner が通常のウィンドウで起動します。自動起動は既定で無効です。Hub はフォルダーの閲覧、セッションの開始、選択した履歴の受信が可能です。コマンドは共有しないでください。',
   'settings.machines.enrollment.copy': 'インストールコマンドをコピー',
   'settings.machines.enrollment.command': 'HapiX のインストールコマンド',
+  'settings.machines.tools.autoUpgrade': 'すべてのセッション終了後に Runner を自動更新します。',
+  'settings.machines.enrollment.autoUpgrade': 'インストーラーが管理する Windows と Linux x64 の Runner は、セッションの終了後にこの Hub から検証済みの更新を自動でインストールします。',
   'settings.machines.enrollment.instructions': 'Linux 専用です。追加したいディレクトリに移動し、このコマンドを実行します。既存の作業ディレクトリを保持し、この Hub の最新 Runner を使用します。利用可能な場合は systemd で自動起動を設定します。Node.js 18 以降が必要です。',
   'settings.machines.enrollment.oneTime': 'コマンドに含まれる接続コードは 1 回限り有効で、10 分で期限切れになります。',
   'settings.machines.enrollment.manual': 'ターミナルの案内に従って、サーバーのアクセストークンを入力してください。',
