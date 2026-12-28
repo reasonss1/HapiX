@@ -21,6 +21,7 @@ type Props = {
 
 const suggestionKey = (api: ApiClient) => ['todo', 'suggestions', api.getReadStateScope?.()] as const
 const actionStyle = 'h-auto min-h-9 whitespace-normal break-words rounded-lg py-2'
+const intervals = [1, 6, 12, 24] as const
 
 function AnalysisPanel({ api }: Pick<Props, 'api'>) {
     const { locale, t } = useTranslation()
@@ -35,7 +36,9 @@ function AnalysisPanel({ api }: Pick<Props, 'api'>) {
     })
     const data = status.data
     const settings = useMutation({
-        mutationFn: (enabled?: boolean) => api.todoDesk.configure(data?.deviceName ?? null, data?.machineId ?? null, enabled),
+        mutationFn: (change?: boolean | typeof intervals[number]) => typeof change === 'number'
+            ? api.todoDesk.setAnalysisInterval(change)
+            : api.todoDesk.configure(data?.deviceName ?? null, data?.machineId ?? null, change),
         onSuccess: async next => {
             await client.cancelQueries({ queryKey: key })
             client.setQueryData(key, next)
@@ -66,7 +69,7 @@ function AnalysisPanel({ api }: Pick<Props, 'api'>) {
         <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
                 <SecretaryIcon />
-                {t('tips.hourly')}
+                {t('tips.automatic')}
                 <span className="relative inline-flex h-5 w-9 shrink-0 items-center">
                     <input type="checkbox" role="switch" className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                         disabled={!data.machineId || settings.isPending} checked={data.enabled}
@@ -81,14 +84,27 @@ function AnalysisPanel({ api }: Pick<Props, 'api'>) {
                 {t(data.running ? (data.enabled ? 'tips.running' : 'tips.cancel') : 'tips.refresh')}
             </Button>}
         </div>
+        <label className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+            {t('tips.schedule')}
+            <select className="min-h-9 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-base sm:text-sm"
+                value={settings.isPending && typeof settings.variables === 'number' ? settings.variables : data.intervalHours ?? 24}
+                disabled={settings.isPending}
+                onChange={event => {
+                    const hours = intervals.find(h => h === Number(event.target.value))
+                    if (hours && hours !== data.intervalHours) settings.mutate(hours)
+                }}>
+                {intervals.map(hours => <option key={hours} value={hours}>{t('tips.interval.' + hours)}</option>)}
+            </select>
+        </label>
         <p className={`break-words ${hint}`}>
             {!data.deviceName ? t('tips.noDevice') : !data.machineId ? t('tips.noMatch', { device: data.deviceName })
                 : t('tips.disclosure', { device: data.enabled ? data.deviceName : data.deviceName + ' · ' + data.machineId })}
         </p>
         <p role="status" className={hint}>
-            {data.running ? (data.remaining ? t('tips.processing', { n: data.remaining }) : t('todo.syncing')) : [
-                data.lastRunAt && t('tips.last', { time: time(data.lastRunAt) }),
-                data.nextRunAt && t('tips.next', { time: time(data.nextRunAt) }),
+            {[
+                data.running ? (data.remaining ? t('tips.processing', { n: data.remaining }) : t('todo.syncing'))
+                    : data.lastRunAt && t('tips.last', { time: time(data.lastRunAt) }),
+                data.enabled && data.nextRunAt && t('tips.next', { time: time(data.nextRunAt) }),
             ].filter(Boolean).join(' · ')}
         </p>
         {data.error && !data.running && <p role="alert" className={errorClass}>{t('tips.error.' + data.error)}</p>}

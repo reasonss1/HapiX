@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite'
 
 export type AnalysisState = {
     enabled: boolean
+    intervalHours: 1 | 6 | 12 | 24
     deviceName: string | null
     machineId: string | null
     error: 'sync' | 'analysis' | 'destination' | null

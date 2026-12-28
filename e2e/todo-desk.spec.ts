@@ -33,6 +33,7 @@ test('task triage, inline OKR, partial acceptance and independent dispatch', asy
     const drafted = new Set<string>()
     const attempts: string[] = []
     let batch: unknown
+    let intervalHours = 24
     let generated = false
     page.on('pageerror', (e) => errors.push(e.message))
     await page.addInitScript((url) => {
@@ -56,10 +57,17 @@ test('task triage, inline OKR, partial acceptance and independent dispatch', asy
         if (path.startsWith('todo/overview')) return respond({ snapshot: { syncedAt: Date.now(), lists: [{ id: 'product', displayName: '产品迭代' }], tasks: { product: tasks } } })
         if (path === 'todo/assignments') return respond({ assignments: assigned })
         if (path === 'todo/assistant/legacy') return respond({ count: 0 })
-        if (path === 'todo/analysis') return respond({
-            deviceName, machineId: 'station', enabled: true, running: false, remaining: 0,
-            lastRunAt: Date.UTC(2026, 7, 4, 2, 30), nextRunAt: Date.UTC(2026, 7, 4, 3, 30),
-        })
+        if (path === 'todo/analysis') {
+            if (req.method() === 'PATCH') {
+                if ('enabled' in body || ![1, 6, 12, 24].includes(body.intervalHours)) errors.push('Unexpected schedule change')
+                intervalHours = body.intervalHours
+            }
+            const lastRunAt = Date.UTC(2026, 7, 4, 2, 30)
+            return respond({
+                deviceName, machineId: 'station', enabled: true, running: false, remaining: 0,
+                intervalHours, lastRunAt, nextRunAt: lastRunAt + intervalHours * 3600_000,
+            })
+        }
         if (path === 'todo/suggestions') return respond({ suggestions: [{
             id: 'one', kind: 'dependency', title: '先复现再修复', status: 'open', tasks: links.slice(0, 2),
             reason: '两条待办都涉及断网重试，建议先准备复现样本。', difference: '',
@@ -129,7 +137,15 @@ test('task triage, inline OKR, partial acceptance and independent dispatch', asy
     await page.getByRole('banner').getByRole('button', { name: /^小秘书/ }).click()
     await expect(page.getByRole('switch')).toBeChecked()
     await expect(exact('先复现再修复')).toBeVisible()
+    const interval = page.getByRole('combobox', { name: '运行设置' })
+    await expect(interval).toHaveValue('24')
     await capture('suggestions')
+    await interval.selectOption('6')
+    await expect.poll(() => intervalHours).toBe(6)
+    await expect(interval).toBeEnabled()
+    await interval.selectOption('24')
+    await expect.poll(() => intervalHours).toBe(24)
+    await expect(page.getByRole('switch')).toBeChecked()
     await exact('目标 OKR').click()
     await expect(exact('75%')).toBeVisible()
     await capture('goals')

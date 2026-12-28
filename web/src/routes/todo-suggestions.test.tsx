@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
+import { createTodoDesk } from '@/api/todoDesk'
 import { I18nProvider } from '@/lib/i18n-context'
-import type { TodoSuggestion } from '@/types/todo-workspace'
+import type { TodoAnalysis, TodoSuggestion } from '@/types/todo-workspace'
 import { refOf, type TaskRow } from './todo-board'
 import { Suggestions } from './todo-suggestions'
 
@@ -22,28 +23,76 @@ function mount(kind: TodoSuggestion['kind'], status: TodoSuggestion['status'] = 
     const entry: TodoSuggestion = {
         id: 'test', kind, tasks: rows.map(refOf), title: 'Consider these', reason: 'Reason', difference: 'Difference', status,
     }
-    const analysis = {
-        enabled: false, deviceName: 'Test planner', machineId: 'station', error: null,
+    let analysis: TodoAnalysis = {
+        enabled: false, intervalHours: 24, deviceName: 'Test planner', machineId: 'station', error: null,
         running: false, remaining: 0, lastRunAt: null, nextRunAt: null,
     }
-    const configure = vi.fn(async (_device: string, _id: string, enabled?: boolean) => ({ ...analysis, enabled: Boolean(enabled) }))
+    const configure = vi.fn(async (_device: string, _id: string, enabled?: boolean) => {
+        if (enabled !== undefined) analysis = { ...analysis, enabled }
+        return analysis
+    })
+    const setAnalysisInterval = vi.fn(async (intervalHours: TodoAnalysis['intervalHours']) => {
+        analysis = { ...analysis, intervalHours, nextRunAt: analysis.enabled ? Date.UTC(2026, 8, 4, 17, 30) : null }
+        return analysis
+    })
     const update = vi.fn(async () => ({ suggestions: [] }))
     const archive = vi.fn(async () => ({ archived: 1, failed: 0 }))
     const api = {
         getReadStateScope: () => 'scope',
-        todoDesk: { configure, update, archive, legacy: async () => ({ count: 1 }), analysis: async () => analysis },
+        todoDesk: { configure, setAnalysisInterval, update, archive, legacy: async () => ({ count: 1 }), analysis: async () => analysis },
     } as unknown as ApiClient
     const act = vi.fn()
     const open = vi.fn()
     render(<QueryClientProvider client={client}>
         <I18nProvider><Suggestions api={api} rows={rows} open={open} act={act} suggestions={[entry]} /></I18nProvider>
     </QueryClientProvider>)
-    return { client, configure, update, archive, act, open, rows }
+    return { client, configure, setAnalysisInterval, update, archive, act, open, rows }
 }
 
 describe('To Do suggestion center', () => {
     beforeEach(() => localStorage.setItem('hapi-lang', 'en'))
     afterEach(cleanup)
+
+    it('changes only the interval and keeps analysis paused', async () => {
+        localStorage.setItem('hapi-lang', 'zh-CN')
+        const { configure, setAnalysisInterval } = mount('group')
+        const settings = await screen.findByRole('combobox', { name: '运行设置' })
+        expect(settings).toHaveDisplayValue('每天一次')
+        expect(screen.getAllByRole('option').map(option => option.getAttribute('value'))).toEqual(['1', '6', '12', '24'])
+        fireEvent.change(settings, { target: { value: '6' } })
+        await waitFor(() => expect(setAnalysisInterval).toHaveBeenCalledWith(6))
+        await waitFor(() => expect(settings).toBeEnabled())
+        expect(settings).toHaveValue('6')
+        expect(screen.getByRole('switch', { name: '自动分析' })).not.toBeChecked()
+        expect(screen.getByRole('button', { name: '立即分析' })).toBeEnabled()
+        expect(screen.queryByText(/下次运行/)).toBeNull()
+        expect(configure).not.toHaveBeenCalled()
+    })
+
+    it('shows the server’s next run in local time and restores the last saved interval on failure', async () => {
+        const { configure, setAnalysisInterval } = mount('group')
+        const settings = await screen.findByRole('combobox', { name: 'Run settings' })
+        const toggle = screen.getByRole('switch', { name: 'Automatic analysis' })
+        fireEvent.click(toggle)
+        await waitFor(() => expect(toggle).toBeChecked())
+        fireEvent.change(settings, { target: { value: '12' } })
+        const time = new Date(Date.UTC(2026, 8, 4, 17, 30)).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' })
+        expect(await screen.findByText('Next run ' + time)).toBeVisible()
+        setAnalysisInterval.mockRejectedValueOnce(new Error('Save failed'))
+        fireEvent.change(settings, { target: { value: '1' } })
+        expect(await screen.findByRole('alert')).toBeVisible()
+        expect(settings).toHaveValue('12')
+        expect(toggle).toBeChecked()
+        expect(configure).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends an interval change as a standalone PATCH without enable or refresh flags', async () => {
+        const request = vi.fn()
+        await createTodoDesk(request).setAnalysisInterval(24)
+        expect(request).toHaveBeenCalledExactlyOnceWith('/api/todo/analysis', {
+            method: 'PATCH', body: JSON.stringify({ intervalHours: 24 }),
+        })
+    })
 
     it('only sends the displayed destination on explicit analysis requests and requires archive confirmation', async () => {
         const { configure, archive } = mount('group')

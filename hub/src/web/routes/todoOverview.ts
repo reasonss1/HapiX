@@ -21,7 +21,9 @@ const target = z.object({
     deviceName: z.string().trim().min(1).max(256).optional(),
     machineId: z.string().min(1).max(512).optional(),
 }).strict()
-const settings = target.extend({ enabled: z.boolean() })
+const interval = z.union([z.literal(1), z.literal(6), z.literal(12), z.literal(24)])
+const settings = target.extend({ enabled: z.boolean().optional(), intervalHours: interval.optional() })
+    .refine(value => value.enabled !== undefined || value.intervalHours !== undefined)
 
 type Connector = Pick<TodoMcp, 'listLists' | 'listTasks'>
 const groupName = z.object({ name: z.string().trim().min(1).max(100) }).strict()
@@ -113,7 +115,8 @@ export function registerTodoOverviewRoutes(
         if (body.data.enabled && !analysis.authorize(body.data.deviceName, body.data.machineId)) {
             return c.json({ error: 'Check the planning device', code: 'todo_plan_device_changed' }, 409)
         }
-        analysis.enable(body.data.enabled)
+        if (body.data.intervalHours !== undefined) analysis.setIntervalHours(body.data.intervalHours)
+        if (body.data.enabled !== undefined) analysis.enable(body.data.enabled)
         return c.json(analysis.status())
     })
     app.post('/analysis/refresh', async c => {

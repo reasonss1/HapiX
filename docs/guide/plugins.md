@@ -42,7 +42,7 @@ Set these environment variables on the Hub and restart it.
 | `HAPI_TODO_MCP_COMMAND` | Absolute path to an executable that starts an authenticated stdio MCP connector. Use a wrapper script if the program needs arguments. |
 | `HAPI_TODO_NAMESPACE` | The namespace allowed to access this account. |
 | `HAPI_TODO_ACCOUNT_KEY` (optional) | Stable identifier for the connected account. Change it when switching accounts, including when the same connector command is reused. Defaults to the connector command. |
-| `HAPI_TODO_AUTO_ANALYSIS` (optional) | Set to `1` to enable hourly analysis by default for an account with a planning device. A saved preference for the account takes priority. |
+| `HAPI_TODO_AUTO_ANALYSIS` (optional) | Set to `1` to enable scheduled analysis by default for an account with a planning device. A saved preference for the account takes priority. |
 | `HAPI_TODO_PLANNING_DEVICE_NAME` (optional) | A unique device display name in that namespace. The device must be online with a compatible Runner and Codex App Server to draft plans. |
 
 The Hub uses `list-todo-task-lists`, `list-todo-tasks` and `get-todo-task` to read data. To mark a task complete from the To Do page, the connector must also support `update-todo-task` with write permission.
@@ -57,9 +57,9 @@ If the Hub is unavailable or has no connector for the device's namespace, no Hub
 
 #### Review automatic suggestions
 
-Open the assistant tab in **To Do** and check the planning device. **Analyze now** starts one pass. **Analyze hourly** lets the Hub sync and process tasks while the browser is closed. The first pass includes unfinished tasks across all lists. It sends their titles, notes, list names, due dates, importance and linked goal information in batches to the configured planning device and its AI provider. Long notes are clipped to fit the request size. Review the account, device and provider before enabling this feature. Model usage may incur charges.
+Open the assistant tab in **To Do** and check the planning device. **Analyze now** starts one pass. **Automatic analysis** lets the Hub process tasks while the browser is closed. Select a 1, 6, 12 or 24 hour interval in the assistant panel. The default is once a day, 24 hours after the last completed run. The next run is shown in local time. Opening To Do or changing the interval does not trigger an extra model call. The first pass includes unfinished tasks across all lists. It sends their titles, notes, list names, due dates, importance and linked goal information in batches to the configured planning device and its AI provider. Long notes are clipped to fit the request size. Review the account, device and provider before enabling this feature. Model usage may incur charges.
 
-The Hub stores progress and suggestions per namespace and account. Subsequent passes focus on changes and include matching tasks from other lists for context. Pausing cancels pending analysis. If the device is offline or a sync fails, previous valid suggestions remain available and automatic analysis retries with increasing delays. Changing the planning device name or machine ID pauses automatic sharing until you enable it again.
+The Hub stores progress and suggestions per namespace and account. Subsequent passes focus on changes and include matching tasks from other lists for context. Pausing cancels pending analysis. If the device is offline or a sync fails, previous valid suggestions remain available and automatic analysis retries at the selected interval. Changing the planning device name or machine ID pauses automatic sharing until you enable it again.
 
 The Hub also revisits a task three days before its due date, on the due date and when it becomes overdue. An undated task is reconsidered after 14 days without an update. These checks use UTC calendar dates and preserve decisions such as ignoring a suggestion or folding a duplicate.
 

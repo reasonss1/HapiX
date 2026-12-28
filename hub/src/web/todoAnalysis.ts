@@ -30,9 +30,19 @@ export class TodoAnalysis {
     constructor(private readonly input: Input) {
         const saved = input.store.state(input.scope)
         this.state = saved ?? {
+            intervalHours: 24,
             enabled: input.enabledByDefault && Boolean(input.deviceName),
             deviceName: input.deviceName, error: null, failures: 0, lastRunAt: null, nextRunAt: null,
             machineId: input.enabledByDefault && input.deviceName ? input.resolveMachineId() : null,
+        }
+        // Older accounts have an hourly deadline but no persisted interval.
+        // Keep the last completed run as the anchor, including across a Hub restart.
+        if (!this.state.intervalHours) {
+            this.state.intervalHours = 24
+            if (this.state.enabled && this.state.lastRunAt !== null) {
+                this.state.nextRunAt = this.state.lastRunAt + this.state.intervalHours * hour
+            }
+            input.store.saveState(input.scope, this.state)
         }
         if (this.state.deviceName !== input.deviceName) {
             this.state.deviceName = input.deviceName
@@ -76,7 +86,7 @@ export class TodoAnalysis {
         const machineId = this.destination()
         const { enabled, deviceName, lastRunAt, nextRunAt, error } = this.state
         return {
-            enabled, deviceName, machineId, lastRunAt, nextRunAt, error,
+            enabled, deviceName, machineId, lastRunAt, nextRunAt, error, intervalHours: this.state.intervalHours,
             running: this.syncing || this.analyzing,
             remaining: this.input.store.remaining(this.input.scope),
         }
@@ -87,8 +97,8 @@ export class TodoAnalysis {
         this.started = true
         this.destination()
         if (!this.state.enabled) return
-        const resume = !this.state.error && this.input.store.remaining(this.input.scope) > 0
-        this.schedule(resume ? Date.now() : this.state.nextRunAt ?? Date.now())
+        // A page sync may have queued changed tasks while the next run is still hours away.
+        this.schedule(this.state.nextRunAt ?? Date.now())
     }
 
     stop() {
@@ -116,12 +126,21 @@ export class TodoAnalysis {
         if (enabled) this.refresh()
     }
 
+    setIntervalHours(value: AnalysisState['intervalHours']) {
+        if (this.state.intervalHours === value) return
+        this.state.intervalHours = value
+        // Changing a preference must never launch a paid request or enable a paused account.
+        const now = Date.now()
+        const candidate = (this.state.lastRunAt ?? now) + value * hour
+        this.schedule(candidate > now ? candidate : now + value * hour)
+    }
+
     private schedule(when: number | null) {
         clearTimeout(this.timer)
         this.state.nextRunAt = this.state.enabled ? when : null
         this.input.store.saveState(this.input.scope, this.state)
         if (!this.started || !this.state.nextRunAt || this.stopped) return
-        const delay = Math.max(0, Math.min(hour, this.state.nextRunAt - Date.now()))
+        const delay = Math.max(0, this.state.nextRunAt - Date.now())
         this.timer = setTimeout(() => this.refresh(), delay)
         this.timer.unref()
     }
@@ -129,21 +148,22 @@ export class TodoAnalysis {
     private failure(error: 'sync' | 'analysis') {
         this.state.error = error
         this.state.failures++
-        this.schedule(Date.now() + Math.min(hour, 60_000 * 2 ** Math.min(this.state.failures - 1, 6)))
+        this.schedule(Date.now() + this.state.intervalHours * hour)
     }
 
     // Return to HTTP callers immediately. Both page and scheduler fetches use
-    // one shared overview sync; a long analysis can span another hourly sync.
+    // a shared overview sync. Only explicit or scheduled requests can start analysis.
     refresh() {
-        if (this.syncing || this.stopped || !this.state.deviceName) return
+        if (this.analyzing || this.syncing || this.stopped || !this.state.deviceName) return
         if (!this.authorized(this.abort.signal)) return
+        clearTimeout(this.timer)
         this.syncing = true
         const { signal } = this.abort
         void this.input.sync().then(snapshot => {
             if (signal.aborted) return
             this.syncing = false
             if (this.state.error === 'sync') this.state.error = null
-            this.schedule(Date.now() + hour)
+            this.schedule(Date.now() + this.state.intervalHours * hour)
             this.observe(snapshot, true)
         }).catch(() => {
             if (signal.aborted) return
@@ -164,11 +184,13 @@ export class TodoAnalysis {
         if (this.stopped) return
         const { store, scope, deviceName } = this.input
         this.destination()
-        const shouldRun = this.state.machineId && (force || (this.started && this.state.enabled && !this.state.error))
-        if (!shouldRun && !store.remaining(scope) && !store.suggestions(scope).length && !this.analyzing) return
+        if (!force && !this.state.enabled && !store.remaining(scope) && !store.suggestions(scope).length && !this.analyzing) return
         const data = candidates(snapshot, this.input.okr())
-        const pending = store.observe(scope, data)
-        if (!deviceName || !shouldRun || (!force && !pending.size && !this.analyzing)) return
+        if (!force || !deviceName || !this.state.machineId) {
+            // Keep stale suggestions out of the UI without spending model calls on page visits.
+            store.observe(scope, data)
+            return
+        }
         this.queue = data
         if (this.analyzing) return
         this.analyzing = true
@@ -206,6 +228,6 @@ export class TodoAnalysis {
             this.state.failures = 0
         }
         this.state.lastRunAt = Date.now()
-        this.input.store.saveState(scope, this.state)
+        this.schedule(this.state.lastRunAt + this.state.intervalHours * hour)
     }
 }

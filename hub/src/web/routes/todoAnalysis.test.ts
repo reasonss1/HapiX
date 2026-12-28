@@ -61,13 +61,25 @@ describe('Todo suggestion endpoints', () => {
         const suggestions = async () => (await (await app.request(path)).json() as { suggestions: Suggestion[] }).suggestions
         const configure = (enabled: boolean) => app.request(route, send({ deviceName, enabled, machineId }, 'PATCH'))
         try {
-            expect(await (await app.request(route)).json()).toMatchObject({ enabled: false, machineId })
+            expect(await (await app.request(route)).json()).toMatchObject({ enabled: false, machineId, intervalHours: 24 })
+            for (const body of [{}, { intervalHours: 0 }, { intervalHours: 2.5 }, { intervalHours: '24' }, { intervalHours: 25 }]) {
+                expect((await app.request(route, send(body, 'PATCH'))).status).toBe(400)
+            }
+            expect(await (await app.request(route, send({ intervalHours: 6 }, 'PATCH'))).json())
+                .toMatchObject({ enabled: false, intervalHours: 6, nextRunAt: null })
+            expect(await (await other.request(route)).json()).toMatchObject({ intervalHours: 24 })
             expect((await app.request(route + '/refresh', send({}))).status).toBe(409)
             expect((await app.request(route + '/refresh', send({ deviceName }))).status).toBe(409)
             expect((await app.request(route, send({ deviceName: 'another', machineId, enabled: true }, 'PATCH'))).status).toBe(409)
             expect(connector.listLists).not.toHaveBeenCalled()
             await Promise.all([configure(true), app.request('/api/todo/overview/sync', send({}))])
             expect(connector.listLists).toHaveBeenCalledTimes(1)
+            expect(assistant).toHaveBeenCalledTimes(1)
+            const saved = await (await app.request(route, send({ intervalHours: 24 }, 'PATCH'))).json() as {
+                enabled: boolean; intervalHours: number; nextRunAt: number; lastRunAt: number
+            }
+            expect(saved).toMatchObject({ enabled: true, intervalHours: 24 })
+            expect(saved.nextRunAt - saved.lastRunAt).toBe(86400_000)
             expect(assistant).toHaveBeenCalledTimes(1)
             const [one, two] = await suggestions()
             const update = (id: string, body: object) => app.request(path + '/' + id, send(body))

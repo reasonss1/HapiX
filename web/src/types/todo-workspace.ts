@@ -36,6 +36,7 @@ export type ApplyGoal = {
     previous: (string | null)[]
 } & ({ action: 'link'; keyResultId: string } | { action: 'apply'; draft: GoalDraft; revision: number })
 export type TodoAnalysis = {
+    intervalHours: 1 | 6 | 12 | 24
     enabled: boolean; running: boolean; lastRunAt: number | null; nextRunAt: number | null
     error: 'sync' | 'analysis' | 'destination' | null; remaining: number; deviceName: string | null; machineId: string | null
 }

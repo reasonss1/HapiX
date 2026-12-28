@@ -37,13 +37,13 @@ Hub [接入 Microsoft To Do](PLUGIN_DEVELOPMENT.md#在-hub-接入-microsoft-to-d
 
 <p align="center">
   <a href="assets/readme/goals.png"><img src="assets/readme/goals.png" width="32%" alt="目标 OKR，分别查看指标进度与关联任务"></a>
-  <a href="assets/readme/suggestions.png"><img src="assets/readme/suggestions.png" width="32%" alt="小秘书，按需分析或每小时自动整理待办"></a>
+  <a href="assets/readme/suggestions.png"><img src="assets/readme/suggestions.png" width="32%" alt="小秘书，按需分析或定时整理待办"></a>
   <a href="assets/readme/dispatch.png"><img src="assets/readme/dispatch.png" width="32%" alt="并行派发，确认每条任务的设备、目录和验收标准"></a>
 </p>
 
 **从目标到执行。** 例如要把断网重试产生的重复记录从 8 条降到 0 条，先关联复现、修复、回归测试三条待办。当前还剩 2 条重复记录时，指标进度为 75%。可以从关键结果直接发起规划，也可以从「我的任务 → 并行派发」开始。每批最多选 50 条，每条各有一份计划，确认派发才会分别新建执行会话。每台设备在该批默认并发 3 条，目录冲突时可改目录、依次执行或明确选择并行。单条任务还可以在高级设置中指定协作角色。
 
-**启用 AI。** [配置规划设备并更新 Runner](PLUGIN_DEVELOPMENT.md#配置待办小秘书) 后，起草 OKR 和计划的讨论留在待办里。可在「小秘书」手动分析，或开启「每小时自动分析」。新安装默认关闭自动分析。开启后，Hub 在网页关闭时也会将所有清单中未完成任务的标题、正文和相关信息分批发送给规划设备及其模型。长正文会截断，后续优先分析变化的任务，可以随时暂停。
+**启用 AI。** [配置规划设备并更新 Runner](PLUGIN_DEVELOPMENT.md#配置待办小秘书) 后，起草 OKR 和计划的讨论留在待办里。可在「小秘书」点击「立即分析」，也可以开启「自动分析」。在「运行设置」可选择每 1、6、12 小时或每天一次。新安装默认关闭，开启时默认每天一次。开启后，Hub 在网页关闭时也会将所有清单中未完成任务的标题、正文和相关信息分批发送给规划设备及其模型。长正文会截断，后续优先分析变化的任务，可以随时暂停。
 
 Hub 只需配置一次连接器。同一命名空间内的新 Codex 和 Claude Code 会话及其子 Agent 可通过 `hapi-todo` **只读**查询清单、任务和详情。Microsoft 登录凭据留在 Hub，设备无需重复登录或开启插件管理。待办页写回完成状态需要连接器具有写权限。
 

@@ -9,6 +9,8 @@ export function createTodoDesk(request: <T>(path: string, init?: RequestInit) =>
         request<T>('/api/todo/' + path, { method, body: JSON.stringify(input) })
     return {
         analysis: (signal?: AbortSignal) => get<TodoAnalysis>('analysis', signal),
+        setAnalysisInterval: (intervalHours: TodoAnalysis['intervalHours']) =>
+            post<TodoAnalysis>('analysis', { intervalHours }, 'PATCH'),
         configure: (deviceName: string | null, machineId: string | null, enabled?: boolean) => post<TodoAnalysis>(
             enabled === undefined ? 'analysis/refresh' : 'analysis',
             { enabled, deviceName: deviceName || undefined, machineId: machineId || undefined }, enabled === undefined ? 'POST' : 'PATCH',

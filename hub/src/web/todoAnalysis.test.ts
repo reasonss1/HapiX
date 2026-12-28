@@ -53,6 +53,62 @@ function fixture(data: TodoSnapshot, analyze: (text: string, device: string, sig
 }
 
 describe('Todo automatic analysis', () => {
+    it('migrates an old hourly deadline, respects queued edits on restart and persists changes while paused', async () => {
+        const db = new Database(':memory:')
+        const store = new TodoAnalysisStore(db)
+        const lastRunAt = Date.now() - 1800_000
+        db.query('INSERT INTO todo_analysis_state (scope, state) VALUES (?, ?)').run(scope, JSON.stringify({
+            deviceName, machineId: 'machine', enabled: true, error: null, failures: 0,
+            lastRunAt, nextRunAt: lastRunAt + 3600_000,
+        }))
+        const sync = mock(async () => snapshot())
+        const analyze = mock(async () => empty)
+        const init = () => new TodoAnalysis({ store, scope, deviceName, sync, okr, analyze,
+            enabledByDefault: true, resolveMachineId: () => 'machine' })
+        let service = init()
+        try {
+            service.start()
+            expect(service.status()).toMatchObject({ intervalHours: 24, nextRunAt: lastRunAt + 24 * 3600_000 })
+            service.observe(snapshot())
+            expect(service.status().remaining).toBe(2)
+            service.stop()
+            service = init()
+            service.start()
+            await Bun.sleep(10)
+            expect(sync).not.toHaveBeenCalled()
+            expect(analyze).not.toHaveBeenCalled()
+            service.setIntervalHours(6)
+            expect(service.status()).toMatchObject({ intervalHours: 6, nextRunAt: lastRunAt + 6 * 3600_000 })
+            service.enable(false)
+            service.setIntervalHours(12)
+            expect(store.state(scope)).toMatchObject({ enabled: false, intervalHours: 12, nextRunAt: null })
+            expect(analyze).not.toHaveBeenCalled()
+        } finally {
+            service.stop()
+            db.close()
+        }
+    })
+
+    it('uses the selected interval even on failure and still permits an explicit retry', async () => {
+        const f = fixture(snapshot(), async () => empty)
+        try {
+            f.service.setIntervalHours(12)
+            f.sync.mockRejectedValueOnce(new Error('Offline'))
+            const start = Date.now()
+            f.service.refresh()
+            await f.settle()
+            expect(f.service.status().nextRunAt!).toBeGreaterThanOrEqual(start + 12 * 3600_000)
+            f.service.setIntervalHours(24)
+            f.service.refresh()
+            await f.settle()
+            const state = f.service.status()
+            expect(state.error).toBe(null)
+            expect(state.nextRunAt! - state.lastRunAt!).toBe(24 * 3600_000)
+        } finally {
+            f.close()
+        }
+    })
+
     it('pins a machine across restarts and stops a multi-batch run on display name reuse', async () => {
         const db = new Database(':memory:')
         const store = new TodoAnalysisStore(db)
@@ -177,6 +233,10 @@ describe('Todo automatic analysis', () => {
 
             data.tasks.a[0].body = 'Changed details'
             f.service.observe(data)
+            await f.settle()
+            expect(prompts).toHaveLength(0)
+            expect(f.service.status().remaining).toBe(1)
+            f.service.refresh()
             await f.settle()
             expect(prompts).toHaveLength(1)
             expect(prompts[0]).toContain('Changed details')
