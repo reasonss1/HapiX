@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type MutationOptions } from '@tanstack/react-query'
 import { isPermissionModeAllowedForFlavor } from '@hapi/protocol'
 import type { ApiClient } from '@/api/client'
 import type { CodexCollaborationMode, CopilotAgentMode, PermissionMode, SessionResponse, SessionsResponse } from '@/types/api'
@@ -20,7 +20,7 @@ export function useSessionActions(
 ): {
     abortSession: () => Promise<void>
     isAborting: boolean
-    archiveSession: () => Promise<void>
+    archiveSession: (retry?: boolean) => Promise<void>
     reopenSession: () => Promise<ReopenSessionResponse>
     switchSession: () => Promise<void>
     setPermissionMode: (mode: PermissionMode) => Promise<void>
@@ -94,7 +94,7 @@ export function useSessionActions(
         onSuccess: () => void invalidateSession(),
     })
 
-    const archiveMutation = useMutation({
+    const archiveOptions: MutationOptions<void, Error, void> = {
         mutationKey: sessionArchiveMutationKey(sessionId),
         mutationFn: async () => {
             if (!api || !sessionId) {
@@ -103,7 +103,13 @@ export function useSessionActions(
             await api.archiveSession(sessionId)
         },
         onSuccess: () => void invalidateSession(),
-    })
+    }
+    const archiveMutation = useMutation(archiveOptions)
+    // The toast may outlive this view. Keep retries bound to the original
+    // session even if React has reused the mutation observer for another one.
+    const archiveSession = (retry = false) => retry
+        ? queryClient.getMutationCache().build(queryClient, archiveOptions).execute(undefined)
+        : archiveMutation.mutateAsync()
 
     const reopenMutation = useMutation<ReopenSessionResponse, Error, void>({
         mutationFn: async () => {
@@ -331,7 +337,7 @@ export function useSessionActions(
     return {
         abortSession: abortMutation.mutateAsync,
         isAborting: abortMutation.isPending,
-        archiveSession: archiveMutation.mutateAsync,
+        archiveSession,
         reopenSession: reopenMutation.mutateAsync,
         switchSession: switchMutation.mutateAsync,
         setPermissionMode: permissionMutation.mutateAsync,

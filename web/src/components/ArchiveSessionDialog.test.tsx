@@ -1,104 +1,71 @@
 import { StrictMode, useState } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ApiClient } from '@/api/client'
+import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ToastProvider, useToast } from '@/lib/toast-context'
-import { ArchiveSessionDialog } from './ArchiveSessionDialog'
+import { ArchiveSessionDialog, useBackgroundArchive } from './ArchiveSessionDialog'
 
 afterEach(cleanup)
 
-function pendingArchive() {
-    let resolve!: () => void
-    let reject!: (error: Error) => void
-    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail })
-    return { promise, resolve, reject }
-}
-
-function Harness(props: { active: boolean; confirm: () => Promise<void>; unmountOnClose?: boolean }) {
+function Harness({ id, api }: { id: string; api: ApiClient }) {
     const [open, setOpen] = useState(true)
-    const [pending, setPending] = useState(false)
     const { toasts } = useToast()
+    const { archiveSession, isPending } = useSessionActions(api, id)
+    const archive = useBackgroundArchive(id, id, archiveSession)
     return <>
-        {open || !props.unmountOnClose ? <ArchiveSessionDialog
-            isOpen={open} onClose={() => setOpen(false)}
-            sessionId="session-1" sessionName="My session" active={props.active}
-            isPending={pending} onConfirm={async () => {
-                setPending(true)
-                try { await props.confirm() } finally { setPending(false) }
-            }}
-        /> : null}
-        {toasts.map(toast => <div key={toast.id} role="alert">{toast.title}: {toast.body}</div>)}
+        {open ? <ArchiveSessionDialog isOpen onClose={() => setOpen(false)}
+            sessionName={id} isPending={isPending} onConfirm={archive} /> : null}
+        {toasts.map(toast => <div key={toast.id} role="alert">
+            {toast.title} {toast.body}
+            {toast.action && <button onClick={toast.action.onClick}>{toast.action.label}</button>}
+        </div>)}
     </>
 }
 
-function view(active: boolean, confirm: () => Promise<void>, unmountOnClose = false) {
-    return <StrictMode><I18nProvider><ToastProvider>
-        <Harness active={active} confirm={confirm} unmountOnClose={unmountOnClose} />
-    </ToastProvider></I18nProvider></StrictMode>
+function setup() {
+    let resolve!: () => void
+    let reject!: (error: Error) => void
+    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail })
+    const archiveSession = vi.fn(async (_id: string) => {}).mockReturnValueOnce(promise)
+    const api = { archiveSession } as unknown as ApiClient
+    const client = new QueryClient()
+    const view = (id: string) => <StrictMode><QueryClientProvider client={client}>
+        <I18nProvider><ToastProvider><Harness id={id} api={api} /></ToastProvider></I18nProvider>
+    </QueryClientProvider></StrictMode>
+    const rendered = render(view('original'))
+    return { resolve, reject, archiveSession, switchSession: () => rendered.rerender(view('another')) }
 }
 
 describe('ArchiveSessionDialog', () => {
-    it('shows cleanup progress after inactive SSE and still waits for HTTP success', async () => {
-        const archive = pendingArchive()
-        const confirm = vi.fn(() => archive.promise)
-        const rendered = render(view(true, confirm))
+    it('closes immediately but only announces success after the response', async () => {
+        const archive = setup()
         fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
-        expect(screen.getByRole('button', { name: 'Archiving…' })).toBeDisabled()
-        expect(screen.getByText(/Archiving this session\. You can close this window/)).toBeVisible()
-        expect(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })).toHaveLength(2)
-        rendered.rerender(view(false, confirm))
-        expect(screen.getByText(/Session disconnected\. Confirming archive/)).toBeVisible()
-        expect(screen.getByRole('button', { name: 'Confirming cleanup…' })).toBeDisabled()
-        expect(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })[0]).toBeEnabled()
-        expect(confirm).toHaveBeenCalledTimes(1)
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        await waitFor(() => expect(archive.archiveSession).toHaveBeenCalledOnce())
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
         await act(async () => archive.resolve())
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+        expect(await screen.findByRole('alert')).toHaveTextContent('Session archived original')
     })
 
-    it.each([
-        { active: true, unmountOnClose: false },
-        { active: true, unmountOnClose: true },
-        { active: false, unmountOnClose: false },
-        { active: false, unmountOnClose: true },
-    ])('surfaces a failure after dismissal (active=$active, unmount=$unmountOnClose)', async ({ active, unmountOnClose }) => {
-        const archive = pendingArchive()
-        const confirm = vi.fn(() => archive.promise)
-        const rendered = render(view(true, confirm, unmountOnClose))
+    it('retries the original session after a switch, even after the dialog unmounts', async () => {
+        const archive = setup()
         fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
-        rendered.rerender(view(active, confirm, unmountOnClose))
-        expect(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })).toHaveLength(2)
-        fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })[0]!)
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        await act(async () => archive.reject(new Error('Session process is still running')))
-        expect(await screen.findByRole('alert')).toHaveTextContent('Archive could not be confirmed: Session process is still running')
-        expect(confirm).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(archive.archiveSession).toHaveBeenCalledOnce())
+        archive.switchSession()
+        await act(async () => archive.reject(new Error('Runner offline')))
+        expect(await screen.findByRole('alert')).toHaveTextContent('original — Runner offline')
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+        await screen.findByText(/Session archived original/)
+        expect(archive.archiveSession.mock.calls).toEqual([['original'], ['original']])
     })
 
-    it.each([true, false])('keeps the archive running after closing (active=%s)', async active => {
-        const archive = pendingArchive()
-        const confirm = vi.fn(() => archive.promise)
-        render(view(active, confirm))
-        fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
-        const dialog = screen.getByRole('dialog')
-        const closeButtons = within(dialog).getAllByRole('button', { name: 'Close' })
-        expect(closeButtons).toHaveLength(2)
-        fireEvent.click(closeButtons[0]!)
+    it('cancels without sending a request', () => {
+        const archive = setup()
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(confirm).toHaveBeenCalledTimes(1)
-        await act(async () => archive.resolve())
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    })
-
-    it('keeps failures visible in an open dialog without claiming success', async () => {
-        const archive = pendingArchive()
-        render(view(false, () => archive.promise))
-        fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
-        await act(async () => archive.reject(new Error('Stop not confirmed')))
-        expect(screen.getByRole('dialog')).toBeVisible()
-        expect(screen.getByText('Stop not confirmed')).toBeVisible()
-        expect(screen.getByRole('button', { name: 'Archive' })).toBeEnabled()
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+        expect(archive.archiveSession).not.toHaveBeenCalled()
     })
 })

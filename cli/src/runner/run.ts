@@ -18,7 +18,7 @@ import { describeChildFatalContext } from './childFatalDiagnostics';
 import { writeRunnerState, RunnerLocallyPersistedState, readRunnerState, acquireRunnerLock, releaseRunnerLock } from '@/persistence';
 import { getCliArgs } from '@/utils/cliArgs';
 import { getProcessStartMarker, getSystemBootId, getProcessThreadGroupId, normalizeBootId, isProcessAlive, isWindows, killProcess, killProcessByChildProcess, killProcessTreeByPid } from '@/utils/process';
-import { findStopSessionOrphanTargets, listWindowsProcessesWithCommandLine, reapRunnerSpawnedOrphans } from '@/runner/orphanReap';
+import { findStopSessionOrphanTargets, listWindowsProcessesWithCommandLine, reapRunnerSpawnedOrphans, windowsOrphanProcesses } from '@/runner/orphanReap';
 import { decideUntrackedRunnerWebhook } from '@/runner/lateRunnerWebhook';
 import { cleanupFailedStartupAfterExit, sessionStartupTimeout, waitForRecoverableStartup } from './sessionStartup';
 import { buildChildExitNotices, type ChildExitNotice } from './childExitNotice';
@@ -1255,10 +1255,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       logger.debug(`[RUNNER RUN] Attempting to stop session ${sessionId}`);
       const signalDeadlines = new Map<number, number>();
       const prepareSessionStop = async (id: string, pid: number, expectedMarker?: string): Promise<boolean> => {
-        if (!isProcessAlive(pid)) return true;
         const flavor = pidToTrackedSession.get(pid)?.happySessionMetadataFromLocalWebhook?.flavor
           ?? persistedResumeProcesses.get(pid)?.flavor;
         if (flavor && flavor !== 'opencode') return true;
+        if (!isProcessAlive(pid)) return true;
         const marker = expectedMarker ?? getProcessStartMarker(pid);
         if (!marker) return false;
         try {
@@ -1306,17 +1306,32 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       const possiblyLiveGenerations = new Set<string>();
       const runtimeGenerationKey = (record: Awaited<ReturnType<typeof readRuntimes>>[number]) =>
         JSON.stringify([record.pid, record.marker, record.serverPid, record.serverMarker]);
-      const readLiveRuntimesForStop = async () => {
+      // Before the final sweep, only probe owners that can affect this
+      // decision. Historical records otherwise spawn PowerShell on every read.
+      const readStopSnapshot = async (scope: 'active' | 'sweep' | number) => {
         try {
           const scanStarted = Date.now();
+          const windows = isWindows();
+          const authHash = runtimeAuthHash();
           const records = (await readRuntimes({ strict: true })).filter(runtime =>
-            runtime.hub === configuration.apiUrl
-            && runtime.authHash === runtimeAuthHash()
+            runtime.hub === configuration.apiUrl && runtime.authHash === authHash
+            && (!windows || scope === 'sweep' || (scope === 'active'
+              ? runtime.sessions[sessionId]?.active : runtime.pid === scope))
           );
-          if (!records.length) return records;
-          const unchecked = records.filter(record => !possiblyLiveGenerations.has(runtimeGenerationKey(record)));
-          const table = isWindows() && unchecked.length ? await readWindowsProcessTable(10_000,
-            [...new Set(unchecked.flatMap(record => [record.pid, ...(record.serverPid ? [record.serverPid] : [])]))]) : undefined;
+          // The final CIM listing contains both generation markers and argv.
+          // Reuse it only within this sweep, never for pre-signal rechecks.
+          const orphanTable = windows && scope === 'sweep'
+            ? await readWindowsProcessTable(15_000, undefined, true).catch(() => null) : undefined;
+          if (orphanTable === null) {
+            logger.warn('[RUNNER RUN] Cannot verify Windows orphan processes', { sessionId, elapsedMs: Date.now() - scanStarted });
+            return null;
+          }
+          let table: Awaited<ReturnType<typeof readWindowsProcessTable>> | undefined = orphanTable;
+          if (windows && !table) {
+            const unchecked = records.filter(record => !possiblyLiveGenerations.has(runtimeGenerationKey(record)));
+            const pids = new Set(unchecked.flatMap(record => [record.pid, ...(record.serverPid ? [record.serverPid] : [])]));
+            if (pids.size) table = await readWindowsProcessTable(10_000, [...pids]).catch(() => null);
+          }
           const live = records.filter(runtime => {
             const key = runtimeGenerationKey(runtime);
             if (possiblyLiveGenerations.has(key)) return true;
@@ -1325,8 +1340,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             if (alive && table !== null) possiblyLiveGenerations.add(key);
             return alive;
           });
-          logger.debug('[RUNNER RUN] Runtime stop scan', { sessionId, records: records.length, live: live.length, elapsedMs: Date.now() - scanStarted });
-          return live;
+          logger.debug('[RUNNER RUN] Runtime stop scan', { sessionId, scope, records: records.length, live: live.length, elapsedMs: Date.now() - scanStarted });
+          return { live, orphanTable };
         } catch (error) {
           logger.warn(
             `[RUNNER RUN] Codex runtime registry unreadable during stop of ${sessionId}: ${
@@ -1346,15 +1361,17 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           } catch {
             if (isCodexStopContext()) return null;
           }
-          return [];
+          return { live: [], orphanTable: undefined };
         }
       };
 
-      const finishWithOrphanSweep = async (
-        base: 'stopped' | 'already_gone' | 'unknown'
-      ): Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'> => {
-        const liveRuntimes = await readLiveRuntimesForStop();
-        if (liveRuntimes === null) return 'still_alive';
+      const liveRegistryRuntimes = async (scope: 'active' | number) =>
+        (await readStopSnapshot(scope))?.live ?? null;
+
+      const sweepOrphans = async () => {
+        const snapshot = await readStopSnapshot('sweep');
+        if (!snapshot) return null;
+        const { live: liveRuntimes, orphanTable } = snapshot;
         const protectedTrackedPids = trackedSharedWrapperPidsWithSiblings(
           pidToTrackedSession.entries(),
           sessionId
@@ -1365,9 +1382,19 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             : prepareSessionStop(sessionId, target.pid, target.startMarker ?? undefined),
           findTargets: (id) => findStopSessionOrphanTargets(
             id,
-            (sid, pid) => shouldSkipOrphanPid(liveRuntimes, protectedTrackedPids, sid, pid)
+            (sid, pid) => shouldSkipOrphanPid(liveRuntimes, protectedTrackedPids, sid, pid),
+            orphanTable ? async () => windowsOrphanProcesses(orphanTable) : undefined
           ),
         });
+        return { orphanStatus, liveRuntimes, protectedTrackedPids };
+      };
+
+      const finishWithOrphanSweep = async (
+        base: 'stopped' | 'already_gone' | 'unknown'
+      ): Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'> => {
+        const sweep = await sweepOrphans();
+        if (!sweep) return 'still_alive';
+        const { orphanStatus } = sweep;
         if (orphanStatus === 'still_alive') {
           logger.debug(`[RUNNER RUN] Orphan argv sweep left live PIDs for session ${sessionId}`);
           return 'still_alive';
@@ -1397,20 +1424,13 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
               return await finishWithOrphanSweep('stopped');
             }
           }
-          // Post-restart: TrackedSession may be gone; registry still lists siblings.
-          const liveAfterStop = await readLiveRuntimesForStop();
-          if (liveAfterStop === null) return 'still_alive';
-          if (wrapperHasActiveSiblingRoots(liveAfterStop, sessionId, sharedRuntime.pid)) {
-            logger.debug(
-              `[RUNNER RUN] Shared runtime stopped root ${sessionId}; registry siblings keep PID ${sharedRuntime.pid}`
-            );
-            return await finishWithOrphanSweep('stopped');
-          }
+          // The sweep checks registry siblings even after a runner restart
+          // lost the tracked wrapper. No separate PID probe is needed here.
           return await finishWithOrphanSweep('stopped');
         } catch { return 'still_alive'; }
       }
       {
-        const probeRuntimes = await readLiveRuntimesForStop();
+        const probeRuntimes = await liveRegistryRuntimes('active');
         if (probeRuntimes === null) return 'still_alive';
         if (probeRuntimes.some(runtime => runtime.sessions[sessionId]?.active)) return 'still_alive';
       }
@@ -1418,9 +1438,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // Live Codex runtimes for this hub — used when in-memory sharedSessions
       // only knows the root being archived (post-restart adoption of a new root
       // while older roots remain active only in the durable registry).
-      const liveRegistryRuntimes = async () => readLiveRuntimesForStop();
       const registrySiblingsKeepPid = async (pid: number): Promise<boolean | 'unreadable'> => {
-        const live = await liveRegistryRuntimes();
+        const live = await liveRegistryRuntimes(pid);
         if (live === null) return 'unreadable';
         return wrapperHasActiveSiblingRoots(live, sessionId, pid);
       };
@@ -1430,7 +1449,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       if (sessionId.startsWith('PID-')) {
         const pid = parseInt(sessionId.slice(4), 10);
         if (Number.isFinite(pid) && pid > 0) {
-          const liveForPid = await liveRegistryRuntimes();
+          const liveForPid = await liveRegistryRuntimes(pid);
           if (liveForPid === null) return 'still_alive';
           const decision = decideRawPidStop({
             alive: isProcessAlive(pid),
@@ -1477,7 +1496,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // registry binding is stop evidence (Codex KillSession already archived
       // the root); absent evidence stays unknown across retries.
       const finishKeepWrapperDetach = async (pid: number): Promise<'stopped' | 'already_gone' | 'still_alive' | 'unknown'> => {
-        const live = await liveRegistryRuntimes();
+        const live = await liveRegistryRuntimes(pid);
         if (live === null) return 'still_alive';
         const binding = sessionRegistryBindingState(live, sessionId, pid);
         if (binding === 'active') return 'still_alive';
@@ -1650,7 +1669,7 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             discardStaleProcess(pid);
             continue;
           }
-          const liveForPid = await liveRegistryRuntimes();
+          const liveForPid = await liveRegistryRuntimes(pid);
           if (liveForPid === null) return 'still_alive';
           if (wrapperHasActiveSiblingRoots(liveForPid, sessionId, pid)) {
             // Keep this shared wrapper; siblings alone are not stop proof for
@@ -1697,21 +1716,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       // excluding PIDs that still host active shared sibling roots (registry
       // and/or in-memory tracked wrappers).
       {
-        const liveRuntimes = await readLiveRuntimesForStop();
-        if (liveRuntimes === null) return 'still_alive';
-        const protectedTrackedPids = trackedSharedWrapperPidsWithSiblings(
-          pidToTrackedSession.entries(),
-          sessionId
-        );
-        const orphanStatus = await reapRunnerSpawnedOrphans(sessionId, {
-          killTree: (pid) => killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)),
-          prepare: (target) => target.needsPublicationDrain === false ? Promise.resolve(true)
-            : prepareSessionStop(sessionId, target.pid, target.startMarker ?? undefined),
-          findTargets: (id) => findStopSessionOrphanTargets(
-            id,
-            (sid, pid) => shouldSkipOrphanPid(liveRuntimes, protectedTrackedPids, sid, pid)
-          ),
-        });
+        const sweep = await sweepOrphans();
+        if (!sweep) return 'still_alive';
+        const { orphanStatus, liveRuntimes, protectedTrackedPids } = sweep;
         if (orphanStatus === 'still_alive') {
           logger.debug(`[RUNNER RUN] Orphan argv reap still_alive for session ${sessionId} (scan_failed or kill left live PIDs)`);
           return 'still_alive';

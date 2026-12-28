@@ -137,6 +137,7 @@ export function SessionRowSummary(props: {
     contentSearchTruncated?: boolean
     /** Extra classes for the right-hand time/progress cluster (e.g. to yield to hover actions). */
     trailingClassName?: string
+    archiving?: boolean
     /** Show a stopped row's stop time, for lists that order stopped rows by it (Active first). */
     showStoppedTime?: boolean
 }) {
@@ -292,6 +293,11 @@ export function SessionRowSummary(props: {
                         >
                             {sessionName}
                         </div>
+                        {props.archiving ? (
+                            <span role="status" className="shrink-0 text-xs text-[var(--app-link)]">
+                                {t('dialog.archive.confirming')}
+                            </span>
+                        ) : null}
                         {/* Model error outranks activity/unread: the turn looked
                             finished but failed, so this must not be collapsed
                             into the combined indicator below. */}

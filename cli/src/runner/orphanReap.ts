@@ -16,7 +16,7 @@
 
 import spawn from 'cross-spawn'
 import { getProcessStartMarker, isProcessAlive, windowsProcessListCimCommand } from '@/utils/process'
-import { readWindowsProcessTable } from '@/utils/windowsProcessStop'
+import { readWindowsProcessTable, type WindowsProcessTable } from '@/utils/windowsProcessStop'
 import { windowsSystemTool } from '@/utils/windowsSystemTools'
 
 export type ProcessSnapshot = {
@@ -231,13 +231,17 @@ export function parseWindowsProcessSnapshot(stdout: string): ProcessSnapshot[] {
     return processes
 }
 
+export function windowsOrphanProcesses(table: WindowsProcessTable): ProcessSnapshot[] {
+    return [...table].map(([pid, entry]) => ({
+        pid, name: entry.name, cmd: entry.commandLine, startMarker: entry.marker,
+    }))
+}
+
 export async function listProcessesForOrphanScan(): Promise<ProcessSnapshot[]> {
     if (process.platform === 'win32') {
         const table = await readWindowsProcessTable(15_000, undefined, true)
         if (!table) throw new Error('Cannot verify Windows orphan process snapshot')
-        return [...table].map(([pid, entry]) => ({
-            pid, name: entry.name, cmd: entry.commandLine, startMarker: entry.marker,
-        }))
+        return windowsOrphanProcesses(table)
     }
     return listPosixProcessesWithStartMarker()
 }

@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     findRuntime: vi.fn(),
     reapOrphans: vi.fn<typeof import('./orphanReap')['reapRunnerSpawnedOrphans']>(),
     kill: vi.fn(),
+    windows: vi.fn(() => false),
+    table: vi.fn<typeof import('@/utils/windowsProcessStop')['readWindowsProcessTable']>(),
 }))
 
 vi.mock('./controlServer', () => ({ startRunnerControlServer: mocks.controlServer }))
@@ -31,13 +33,14 @@ vi.mock('@/codex/shared/registry', () => ({
     runtimeAuthHash: () => 'test-auth',
     runtimeMayBeAlive: () => true,
 }))
-vi.mock('@/runner/orphanReap', () => ({
+vi.mock('@/runner/orphanReap', async importOriginal => ({
+    ...await importOriginal<typeof import('@/runner/orphanReap')>(),
     reapRunnerSpawnedOrphans: mocks.reapOrphans,
-    findStopSessionOrphanTargets: vi.fn(),
 }))
+vi.mock('@/utils/windowsProcessStop', () => ({ readWindowsProcessTable: mocks.table }))
 vi.mock('@/utils/process', async importOriginal => ({
     ...await importOriginal<typeof import('@/utils/process')>(),
-    isWindows: () => false,
+    isWindows: mocks.windows,
     isProcessAlive: () => true,
     getProcessStartMarker: () => 'generation',
     killProcess: mocks.kill,
@@ -84,6 +87,7 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
+        mocks.windows.mockReturnValue(false)
         record = {
             id: 'runtime', pid: 42, marker: 'generation', endpoint: 'unused',
             command: 'codex', args: [], codexHome: home,
@@ -98,6 +102,45 @@ describe('runner stop confirmation after shared Codex tracking loss', () => {
     it('confirms the last inactive root without tracking or an exit tombstone', async () => {
         await expect(stopSession('target')).resolves.toBe('stopped')
         expect(mocks.reapOrphans).toHaveBeenCalledWith('target', expect.any(Object))
+        expect(mocks.kill).not.toHaveBeenCalled()
+    })
+
+    it('uses one Windows listing for inactive verification and orphan discovery, preserving siblings', async () => {
+        mocks.windows.mockReturnValue(true)
+        // A successful reap persists a verified-exit record for this id.
+        record.sessions['windows-target'] = record.sessions.target
+        record.sessions.sibling = { threadId: 'other', namespace: 'test', active: true }
+        const driver = { parentPid: 1, name: 'hapi.exe', commandLine: 'hapi.exe --started-by runner --hapi-session-id windows-target' }
+        mocks.table.mockResolvedValue(new Map([
+            [42, { ...driver, marker: 'generation' }],
+            [84, { ...driver, marker: 'orphan' }],
+        ]))
+        mocks.reapOrphans.mockImplementationOnce(async (id, deps) => {
+            expect(await deps?.findTargets?.(id)).toEqual([{ pid: 84, startMarker: 'orphan' }])
+            return 'stopped'
+        })
+        await expect(stopSession('windows-target')).resolves.toBe('stopped')
+        expect(mocks.table.mock.calls).toEqual([[15_000, undefined, true]])
+        expect(mocks.kill).not.toHaveBeenCalled()
+    })
+
+    it.each(['empty', 'rejected'])('does not accept an inactive binding if the Windows process listing failed (%s)', async failure => {
+        mocks.windows.mockReturnValue(true)
+        if (failure === 'empty') mocks.table.mockResolvedValue(null)
+        else mocks.table.mockRejectedValueOnce(new Error('Process listing unavailable'))
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.kill).not.toHaveBeenCalled()
+        expect(mocks.reapOrphans).not.toHaveBeenCalled()
+    })
+
+    it('limits the first Windows check to the active owner and its engine', async () => {
+        mocks.windows.mockReturnValue(true)
+        record.sessions.target.active = true
+        record.serverPid = 43
+        mocks.readRuntimes.mockResolvedValue([record, { ...record, pid: 99, sessions: {} }])
+        mocks.table.mockResolvedValue(null)
+        await expect(stopSession('target')).resolves.toBe('still_alive')
+        expect(mocks.table.mock.calls).toEqual([[10_000, [42, 43]]])
         expect(mocks.kill).not.toHaveBeenCalled()
     })
 

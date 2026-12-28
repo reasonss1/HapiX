@@ -23,7 +23,7 @@ import { SessionExportDialog } from '@/components/SessionExportDialog'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
 import { LinkPrDialog } from '@/components/LinkPrDialog'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { ArchiveSessionDialog } from '@/components/ArchiveSessionDialog'
+import { ArchiveSessionDialog, useBackgroundArchive } from '@/components/ArchiveSessionDialog'
 import { DeleteSessionDialog } from '@/components/DeleteSessionDialog'
 import { ProjectGroupRow } from '@/components/ProjectGroupRow'
 import { ArchiveIcon, CheckIcon, CopyIcon, InfoIcon, LoaderIcon, MarkAllReadIcon, PinOffIcon } from '@/components/icons'
@@ -1733,36 +1733,22 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
     const showQuickArchive = s.active || quickArchivePending
     const quickActionCount = (showQuickUnpin ? 1 : 0) + (showQuickArchive ? 1 : 0)
     const hasQuickAction = quickActionCount > 0
-    const handleQuickArchive = async () => {
+    const sessionName = getSessionTitle(s)
+    const backgroundArchive = useBackgroundArchive(s.id, sessionName, archiveSession, {
+        label: t('session.action.reopen'),
+        onClick: () => void handleReopen((message) => addToast({
+            title: t('dialog.reopen.errorTitle'),
+            body: message,
+            sessionId: s.id,
+            url: `/sessions/${s.id}`
+        }))
+    })
+    const handleQuickArchive = () => {
         if (archiveNeedsConfirmation) {
             setArchiveOpen(true)
             return
         }
-        try {
-            await archiveSession()
-            addToast({
-                title: t('session.archived.title'),
-                body: getSessionTitle(s),
-                sessionId: s.id,
-                url: `/sessions/${s.id}`,
-                action: {
-                    label: t('session.action.reopen'),
-                    onClick: () => void handleReopen((message) => addToast({
-                        title: t('dialog.reopen.errorTitle'),
-                        body: message,
-                        sessionId: s.id,
-                        url: `/sessions/${s.id}`
-                    }))
-                }
-            })
-        } catch (error) {
-            addToast({
-                title: t('dialog.archive.error'),
-                body: error instanceof Error ? error.message : t('dialog.error.default'),
-                sessionId: s.id,
-                url: `/sessions/${s.id}`
-            })
-        }
+        void backgroundArchive()
     }
 
     const supportsCurrentFork = s.active && s.metadata?.flavor === 'codex'
@@ -1802,7 +1788,6 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
         event.preventDefault()
         onSelect(s.id, undefined, undefined, pendingRequestId)
     }
-    const sessionName = getSessionTitle(s)
     // Read only while the menu is open: it consults the unconfirmed-archive store.
     const canDissolveGroup = menuOpen && api && groupMembers && groupMembers.length > 0
         ? getGroupDissolveTargets(s, groupMembers, api.getReadStateScope?.() ?? null).live.length > 0
@@ -1876,6 +1861,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                         machineLabel={machineLabel}
                         contentSnippet={contentSnippet}
                         contentSearchTruncated={contentSearchTruncated}
+                        archiving={quickArchivePending}
                         trailingClassName={hasQuickAction ? 'session-row-trailing' : undefined}
                         showStoppedTime={showStoppedTime}
                     />
@@ -1943,7 +1929,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                 sessionId={s.id}
                 sessionTitle={sessionName}
                 sessionActive={s.active}
-                canArchive={canArchive}
+                canArchive={canArchive && !quickArchivePending}
                 sessionPinned={Boolean(s.pinned)}
                 sessionGlobalPinned={Boolean(s.globalPinned)}
                 onSetPinMode={(mode) => void handleSetPinMode(mode)}
@@ -1959,7 +1945,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                 onArchive={() => setArchiveOpen(true)}
                 onDissolveGroup={canDissolveGroup ? () => setDissolveOpen(true) : undefined}
                 onReopen={cursorReopenDisabledReason ? undefined : () => void handleReopen()}
-                reopenDisabledReason={cursorReopenDisabledReason}
+                reopenDisabledReason={quickArchivePending ? t('dialog.archive.confirming') : cursorReopenDisabledReason}
                 reopenHint={cursorReopenUnverifiedHint}
                 onDelete={() => props.onRequestDelete(s)}
                 anchorPoint={menuAnchorPoint}
@@ -2061,11 +2047,9 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                 <ArchiveSessionDialog
                     isOpen={true}
                     onClose={() => setArchiveOpen(false)}
-                    sessionId={s.id}
                     sessionName={sessionName}
-                    active={s.active}
-                    onConfirm={archiveSession}
-                    isPending={isPending}
+                    onConfirm={backgroundArchive}
+                    isPending={isPending || quickArchivePending}
                 />
             ) : null}
 

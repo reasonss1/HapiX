@@ -167,13 +167,30 @@ describe('session row hover archive', () => {
         expect(archiveSession).not.toHaveBeenCalled()
     })
 
+    it('closes a busy row confirmation immediately and can retry the same row', async () => {
+        let fail!: (error: Error) => void
+        const pending = new Promise<void>((_, reject) => { fail = reject })
+        const archiveSession = vi.fn(async (_id: string) => {}).mockReturnValueOnce(pending)
+        renderList([makeSession({ id: 'busy', thinking: true })], { archiveSession })
+        fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(await screen.findByText('Archiving…')).toBeVisible()
+        expect(toasts).toHaveLength(0)
+        await act(async () => fail(new Error('runner offline')))
+        await waitFor(() => expect(toasts[0]?.action?.label).toBe('Retry'))
+        await act(async () => toasts[0]?.action?.onClick())
+        await waitFor(() => expect(toasts[1]?.title).toBe('Session archived'))
+        expect(archiveSession.mock.calls).toEqual([['busy'], ['busy']])
+    })
+
     it('reports a failed archive in a toast', async () => {
         const archiveSession = vi.fn(async () => { throw new Error('runner offline') })
         renderList([makeSession({ id: 'idle' })], { archiveSession } as Partial<ApiClient>)
 
         fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
         await waitFor(() => expect(toasts.map(toast => [toast.title, toast.body])).toEqual([
-            ['Archive could not be confirmed', 'runner offline']
+            ['Archive could not be confirmed', 'Title idle — runner offline']
         ]))
     })
 
@@ -233,11 +250,14 @@ describe('session row hover archive progress', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
         await waitFor(() => expect(archiveSession).toHaveBeenCalled())
+        expect(await screen.findByText('Archiving…')).toBeVisible()
         // The hub reports the session inactive before cleanup is confirmed.
         rerender(list(makeSession({ id: 'idle', active: false })))
         expect(screen.getByRole('button', { name: 'Archive' })).toBeDisabled()
 
+        expect(screen.getByText('Archiving…')).toBeVisible()
         await act(async () => finishArchive())
+        await waitFor(() => expect(screen.queryByText('Archiving…')).toBeNull())
         await waitFor(() => expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull())
         expect(toasts.map(toast => toast.title)).toEqual(['Session archived'])
     })

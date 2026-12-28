@@ -10,7 +10,7 @@ import { SessionExportDialog } from '@/components/SessionExportDialog'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
 import { LinkPrDialog } from '@/components/LinkPrDialog'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { ArchiveSessionDialog } from '@/components/ArchiveSessionDialog'
+import { ArchiveSessionDialog, useBackgroundArchive } from '@/components/ArchiveSessionDialog'
 import { DeleteSessionDialog } from '@/components/DeleteSessionDialog'
 import { useScratchlistCount } from '@/lib/use-scratchlist-count'
 import { formatReopenError } from '@/lib/reopenError'
@@ -292,6 +292,7 @@ export function SessionHeader(props: {
         session.id,
         session.metadata?.flavor ?? null
     )
+    const backgroundArchive = useBackgroundArchive(session.id, title, archiveSession)
     const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(session.id), exact: true }) > 0
     const isPending = isActionPending || isArchiving
     const [reopenError, setReopenError] = useState<string | null>(null)
@@ -473,6 +474,7 @@ export function SessionHeader(props: {
                     {/* Session info - two lines: title and path */}
                     <div className="min-w-0 flex-1">
                         <div className="truncate font-semibold">
+                            {isArchiving ? <span role="status" className="mr-2 text-xs text-[var(--app-link)]">{t('dialog.archive.confirming')}</span> : null}
                             {title}
                         </div>
                         {showMobileMetadata ? (
@@ -632,7 +634,7 @@ export function SessionHeader(props: {
                 sessionId={session.id}
                 sessionTitle={title}
                 sessionActive={session.active}
-                canArchive={session.active || isLiveLifecycleState(session.metadata?.lifecycleState)}
+                canArchive={!isArchiving && (session.active || isLiveLifecycleState(session.metadata?.lifecycleState))}
                 sessionPinned={Boolean(session.pinned)}
                 sessionGlobalPinned={Boolean(session.globalPinned)}
                 onRename={() => setRenameOpen(true)}
@@ -647,7 +649,7 @@ export function SessionHeader(props: {
                 onSyncPi={api && piSessionId && !session.active ? handleSyncPi : undefined}
                 onArchive={() => setArchiveOpen(true)}
                 onReopen={props.canReopen === false ? undefined : handleReopen}
-                reopenDisabledReason={props.reopenDisabledReason}
+                reopenDisabledReason={isArchiving ? t('dialog.archive.confirming') : props.reopenDisabledReason}
                 reopenHint={props.reopenHint}
                 onDelete={() => setDeleteOpen(true)}
                 anchorPoint={menuAnchorPoint}
@@ -699,10 +701,8 @@ export function SessionHeader(props: {
             <ArchiveSessionDialog
                 isOpen={archiveOpen}
                 onClose={() => setArchiveOpen(false)}
-                sessionId={session.id}
                 sessionName={title}
-                active={session.active}
-                onConfirm={archiveSession}
+                onConfirm={backgroundArchive}
                 isPending={isPending}
             />
 
