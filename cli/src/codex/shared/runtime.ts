@@ -80,6 +80,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
     if (source) env[MANAGED_CODEX_KEY] = source.apiKey;
     let server: ChildProcess | undefined;
     let hasMcpPlugins = false;
+    let hasLibrary = false;
     let cleanupPluginServers: (() => Promise<void>) | undefined;
     let gateway: Awaited<ReturnType<typeof startCodexGateway>> | undefined;
     let stopping = false;
@@ -225,7 +226,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
                 agentState: { controlledByUser: false },
             });
         const root = new SharedCodexRoot(bootstrap, { directory: join(runtimeDirectory(), 'queues'), generation: id, endpoint: upstream, token: upstreamToken,
-            settingsFor: threadId => nativeSettings.get(threadId), parseMessage, hasMcpPlugins, create, end });
+            settingsFor: threadId => nativeSettings.get(threadId), parseMessage, hasMcpPlugins, hasLibrary, create, end });
         prepared.add(root);
         try { assertRunning(); await root.prepare(); assertRunning(); return root; }
         catch (error) { await root.close(!stopping && !existingSessionId); prepared.delete(root); throw error; }
@@ -375,6 +376,7 @@ export async function runSharedRuntime(options: SharedLaunchOptions, onReady?: (
         assertRunning();
         const pluginArgs = buildPluginMcpConfigArgs(plugins.servers);
         hasMcpPlugins = pluginArgs.length > 0;
+        hasLibrary = !!plugins.servers['hapi-shared-xiaomaque'];
         server = spawn(command.command, [...command.args, 'app-server', ...launch.serverArgs, ...pluginArgs, '--listen', upstream,
             ...(upstreamToken ? ['--ws-auth', 'capability-token', '--ws-token-sha256', createHash('sha256').update(upstreamToken).digest('hex')] : [])],
             { cwd: launch.cwd, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });

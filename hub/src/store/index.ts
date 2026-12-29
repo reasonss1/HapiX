@@ -1,3 +1,4 @@
+import { KnowledgeStore } from './knowledge'
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
@@ -111,6 +112,7 @@ export class Store {
     readonly todoWorkspace: TodoWorkspaceStore
     readonly todoOverview: TodoOverviewStore
     readonly todoPlans: TodoPlanStore
+    readonly knowledge: KnowledgeStore
     readonly sessionRedirects: SessionRedirectStore
     readonly usage: UsageStore
     readonly turns: TurnStore
@@ -174,6 +176,7 @@ export class Store {
         this.todoWorkspace = new TodoWorkspaceStore(this.db)
         this.todoOverview = new TodoOverviewStore(this.db)
         this.todoPlans = new TodoPlanStore(this.db)
+        this.knowledge = new KnowledgeStore(this.db)
         this.sessionRedirects = new SessionRedirectStore(this.db)
         this.usage = new UsageStore(this.db)
         this.turns = new TurnStore(this.db)

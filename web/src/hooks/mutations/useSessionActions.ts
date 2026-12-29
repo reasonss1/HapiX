@@ -1,3 +1,4 @@
+import type { SessionArchiveOptions } from '@/api/client'
 import { useCallback } from 'react'
 import { useMutation, useQueryClient, type MutationOptions } from '@tanstack/react-query'
 import { isPermissionModeAllowedForFlavor } from '@hapi/protocol'
@@ -20,7 +21,7 @@ export function useSessionActions(
 ): {
     abortSession: () => Promise<void>
     isAborting: boolean
-    archiveSession: (retry?: boolean) => Promise<void>
+    archiveSession: (retry?: boolean, options?: SessionArchiveOptions) => Promise<void>
     reopenSession: () => Promise<ReopenSessionResponse>
     switchSession: () => Promise<void>
     setPermissionMode: (mode: PermissionMode) => Promise<void>
@@ -94,22 +95,22 @@ export function useSessionActions(
         onSuccess: () => void invalidateSession(),
     })
 
-    const archiveOptions: MutationOptions<void, Error, void> = {
+    const archiveOptions: MutationOptions<void, Error, SessionArchiveOptions | undefined> = {
         mutationKey: sessionArchiveMutationKey(sessionId),
-        mutationFn: async () => {
+        mutationFn: async (options) => {
             if (!api || !sessionId) {
                 throw new Error('Session unavailable')
             }
-            await api.archiveSession(sessionId)
+            return options ? api.archiveSession(sessionId, options) : api.archiveSession(sessionId)
         },
         onSuccess: () => void invalidateSession(),
     }
     const archiveMutation = useMutation(archiveOptions)
     // The toast may outlive this view. Keep retries bound to the original
     // session even if React has reused the mutation observer for another one.
-    const archiveSession = (retry = false) => retry
-        ? queryClient.getMutationCache().build(queryClient, archiveOptions).execute(undefined)
-        : archiveMutation.mutateAsync()
+    const archiveSession = (retry = false, options?: SessionArchiveOptions) => retry
+        ? queryClient.getMutationCache().build(queryClient, archiveOptions).execute(options)
+        : archiveMutation.mutateAsync(options)
 
     const reopenMutation = useMutation<ReopenSessionResponse, Error, void>({
         mutationFn: async () => {

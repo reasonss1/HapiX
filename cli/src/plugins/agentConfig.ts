@@ -1,3 +1,4 @@
+import { loadSharedServers } from './sharedMcp'
 import type { PluginAgent, PluginMcpConfig } from '@hapi/protocol'
 import { configuration } from '@/configuration'
 import { logger } from '@/ui/logger'
@@ -19,16 +20,20 @@ async function loadPluginServers<T>(agent: PluginAgent, convert: (config: Plugin
 export type CodexPluginServer = ({ command: string; args: string[] } | { url: string }) & { env_vars?: string[] }
 
 export async function loadCodexPluginServers(): Promise<Record<string, CodexPluginServer>> {
-    const [local, hub] = await Promise.all([loadPluginServers<CodexPluginServer>('codex', (config) => config.transport === 'http'
+    const [local, todo, shared] = await Promise.all([loadPluginServers<CodexPluginServer>('codex', (config) => config.transport === 'http'
         ? { url: config.url }
-        : { command: config.command, args: config.args }), loadHubTodoServers()])
+        : { command: config.command, args: config.args }), loadHubTodoServers(), loadSharedServers()])
+    const hub = { ...todo, ...shared }
+    if (shared['hapi-shared-xiaomaque']) delete local['hapi-plugin-xiaomaque']
     return { ...local, ...Object.fromEntries(Object.entries(hub).map(([name, command]) => [name, { ...command, env_vars: HUB_TODO_ENV_VARS }])) }
 }
 
 export async function loadClaudePluginServers() {
-    const [local, hub] = await Promise.all([loadPluginServers('claude', (config) => config.transport === 'http'
+    const [local, todo, shared] = await Promise.all([loadPluginServers('claude', (config) => config.transport === 'http'
         ? { type: 'http' as const, url: config.url }
-        : { type: 'stdio' as const, command: config.command, args: config.args }), loadHubTodoServers()])
+        : { type: 'stdio' as const, command: config.command, args: config.args }), loadHubTodoServers(), loadSharedServers()])
+    const hub = { ...todo, ...shared }
+    if (shared['hapi-shared-xiaomaque']) delete local['hapi-plugin-xiaomaque']
     const env = Object.fromEntries(HUB_TODO_ENV_VARS.flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]]))
     return { ...local, ...Object.fromEntries(Object.entries(hub).map(([name, command]) => [name, { type: 'stdio' as const, ...command, env }])) }
 }

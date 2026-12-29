@@ -450,7 +450,7 @@ export async function claudeRemote(opts: {
 
     // Prepare SDK options. For --fork-session, start query() before waiting for the
     // first child prompt so the native fork materializes at the clicked source state.
-    const hapiSystemPrompt = getSystemPrompt();
+    const hapiSystemPrompt = getSystemPrompt(!!opts.mcpServers?.['hapi-shared-xiaomaque']);
     const sdkOptions: Options = {
         additionalArgs: filterCatalogAffectingClaudeArgs(opts.claudeArgs),
         cwd: opts.path,

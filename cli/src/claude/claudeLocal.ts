@@ -76,7 +76,7 @@ export async function claudeLocal(opts: {
         args.push('--resume', startFrom);
     }
 
-    args.push('--append-system-prompt', stripNewlinesForWindowsShellArg(getSystemPrompt()));
+    args.push('--append-system-prompt', stripNewlinesForWindowsShellArg(getSystemPrompt(!!opts.mcpServers?.['hapi-shared-xiaomaque'])));
 
     const cleanupMcpConfig = appendMcpConfigArg(args, opts.mcpServers, {
         baseDir: projectDir

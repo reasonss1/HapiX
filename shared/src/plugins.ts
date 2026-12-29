@@ -37,6 +37,7 @@ export const PLUGIN_SKILL_MAX_FILES = 100
 export const PLUGIN_REQUEST_MAX_BYTES = 3 * 1024 * 1024
 
 export const PluginRequestSchema = z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('xiaomaqueUrl'), agent: PluginAgentSchema }),
     z.strictObject({ action: z.literal('list'), agent: PluginAgentSchema }),
     z.strictObject({ action: z.literal('addMcp'), agent: PluginAgentSchema, entry: PluginMcpEntrySchema }),
     z.strictObject({ action: z.literal('toggleMcp'), agent: PluginAgentSchema, name: PluginNameSchema, enabled: z.boolean() }),
@@ -53,7 +54,7 @@ export type PluginRequest = z.infer<typeof PluginRequestSchema>
 
 // Summaries deliberately omit commands, arguments, URLs and Skill contents.
 export const PluginResponseSchema = z.discriminatedUnion('ok', [
-    z.object({ ok: z.literal(true), mcp: z.array(PluginMcpEntrySchema.pick({ name: true, enabled: true }).extend({
+    z.object({ ok: z.literal(true), migrationUrl: endpoint.optional(), mcp: z.array(PluginMcpEntrySchema.pick({ name: true, enabled: true }).extend({
         transport: z.enum(['stdio', 'http'])
     })), skills: z.array(z.string()), installed: z.string().optional() }),
     z.object({ ok: z.literal(false), error: z.enum([

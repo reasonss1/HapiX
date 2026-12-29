@@ -1,3 +1,4 @@
+import { knowledgeInstructions } from '@/modules/common/knowledgeInstructions'
 import { trimIdent } from "@/utils/trimIdent";
 import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from "@hapi/protocol/sessionCitation";
 import { isPeerToolsDisabled } from "@/modules/common/peerTools";
@@ -34,10 +35,10 @@ const CO_AUTHORED_CREDITS = (() => trimIdent(`
  * Co-Authored-By is read once from Claude settings; session-summary contract
  * is resolved at call time so hub toggle / env apply after session bootstrap.
  */
-export function getSystemPrompt(): string {
+export function getSystemPrompt(hasLibrary = false): string {
     const includeCoAuthored = shouldIncludeCoAuthoredBy();
     const base = includeCoAuthored
         ? BASE_SYSTEM_PROMPT + '\n\n' + CO_AUTHORED_CREDITS
         : BASE_SYSTEM_PROMPT;
-    return withSessionSummaryInstruction(withSessionJobInstruction(base));
+    return withSessionSummaryInstruction(withSessionJobInstruction(hasLibrary ? base + knowledgeInstructions : base));
 }

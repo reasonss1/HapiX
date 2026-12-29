@@ -1,3 +1,4 @@
+import { knowledgeProject } from '@/plugins/project'
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -32,6 +33,7 @@ export type RootHost = {
     directory: string; generation: string; endpoint: string; token?: string;
     attached?: boolean;
     hasMcpPlugins?: boolean;
+    hasLibrary?: boolean;
     parseMessage?: (line: string) => unknown;
     beforeSubscribe?(threadId: string): Promise<void>;
     validateHistory?(threadId: string, thread: unknown): Promise<void>;
@@ -276,7 +278,7 @@ export class SharedCodexRoot {
     config(params: Record<string, unknown>): Record<string, unknown> {
         if (this.host.attached) throw new Error('An attached runtime cannot inject native configuration');
         return { ...params, cwd: params.cwd ?? this.bootstrap.workingDirectory,
-            developerInstructions: params.developerInstructions ?? getCodexSystemPrompt(process.env, this.host.hasMcpPlugins), config: {
+            developerInstructions: params.developerInstructions ?? getCodexSystemPrompt(process.env, this.host.hasMcpPlugins, this.host.hasLibrary), config: {
             ...record(params.config), 'mcp_servers.hapi': this.bridge.mcpServers.hapi,
             'shell_environment_policy.set.HAPI_SESSION_ID': this.session.sessionId
         } };
@@ -296,7 +298,8 @@ export class SharedCodexRoot {
         this.projection = new SharedCodexProjection(this.session, threadId, (id, content) => this.queue.committed(id, content),
             undefined, async () => record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread,
             (threadId, item) => this.asyncQuestions.observeItem(threadId, item));
-        this.session.updateMetadata(metadata => ({ ...metadata, codexSessionId: threadId, capabilities: {
+        const project = knowledgeProject(this.bootstrap.workingDirectory)
+        this.session.updateMetadata(metadata => ({ ...metadata, knowledgeProject: project, codexSessionId: threadId, capabilities: {
             ...metadata.capabilities, concurrentClients: true, terminal: !this.host.attached,
             // In-place rewind needs a native + hub commit barrier. Do not
             // advertise a destructive operation we cannot make atomic yet.
@@ -902,7 +905,7 @@ export class SharedCodexRoot {
         return { ...sandbox, cwd: this.settingsNative.cwd ?? this.bootstrap.workingDirectory, model: this.settingsNative.model, modelProvider: this.settingsNative.modelProvider,
             approvalPolicy: this.settingsNative.approvalPolicy, serviceTier: this.settingsNative.serviceTier,
             approvalsReviewer: this.settingsNative.approvalsReviewer, personality: this.settingsNative.personality,
-            developerInstructions: getCodexSystemPrompt(process.env, this.host.hasMcpPlugins),
+            developerInstructions: getCodexSystemPrompt(process.env, this.host.hasMcpPlugins, this.host.hasLibrary),
             config: { ...record(sandbox.config), model_reasoning_effort: this.settings.modelReasoningEffort ?? undefined } };
     }
     private notice(message: string): void { this.session.sendSessionEvent({ type: 'message', message }); }

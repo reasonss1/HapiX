@@ -2,10 +2,15 @@
 
 Choose where the integration should run.
 
-- **Settings → Plugins** manages MCP services and Skills on a specific Runner. Pick the device and either Codex or Claude Code. Start a new session after changing the configuration.
+- **Settings → Plugins → Shared Hub MCP** connects a public HTTPS Streamable HTTP service once for devices in the default namespace. Test the connection and choose allowed tools. The Hub stores credentials encrypted. Keep its private `shared-mcp.key` file separate from database backups. Start a new Codex or Claude Code session to discover the tools. Local plugin management can stay off.
+- **Settings → Plugins → Local device plugins** manages MCP services and Skills on a specific Runner. Pick the device and either Codex or Claude Code. Start a new session after changing the configuration.
 - **To Do** uses the [Hub connection](#share-microsoft-to-do-through-the-hub) to share Microsoft To Do across devices in one namespace. This works even when device plugin management is off.
 
-To extend either integration, see the [plugin development guide and local tests (中文)](https://github.com/reasonss1/HapiX/blob/main/PLUGIN_DEVELOPMENT.md#开发与检查).
+To extend these integrations, see the [plugin development guide and local tests (中文)](https://github.com/reasonss1/HapiX/blob/main/PLUGIN_DEVELOPMENT.md#开发与检查).
+
+## Xiaomaque project knowledge
+
+Use the Xiaomaque preset with a dedicated key that grants full-text search, reading, document creation and editing in one engineering library. Select the library and save. Agents can read project context and, if enabled, work on drafts. Open a session menu to save progress or opt into documentation when archiving a session. The original device uses its configured Codex model to summarize visible, redacted messages. Review the project folder before saving. The session menu shows status, retry and private document links. See the [Chinese setup and troubleshooting guide](../design/shared-mcp-knowledge.md).
 
 ## Enable management on a trusted Runner
 
@@ -26,7 +31,7 @@ This mode applies to sessions started with the same Runner environment. If you s
 
 ## Connect an MCP service
 
-- **HTTP endpoint** — Enter the Streamable HTTP URL, for example `https://mcp.example.com/mcp`. Use HTTPS for a remote service. For local development you can use `http://127.0.0.1:3000/mcp`. Loopback refers to the selected Runner. Set up accounts according to the service and agent's authentication flow. The HapiX form does not collect credentials or custom headers. If the server needs these features, use the agent's own MCP configuration or an authorized connector on the Runner. URLs with embedded credentials or query parameters are rejected.
+- **HTTP endpoint** — Enter the Streamable HTTP URL, for example `https://mcp.example.com/mcp`. Use HTTPS for a remote service. For local development you can use `http://127.0.0.1:3000/mcp`. Loopback refers to the selected Runner. Local HTTP entries store only a URL. Use Shared Hub MCP for a Bearer key or a custom X- header. URLs with embedded credentials or query parameters are rejected.
 - **Local command (stdio)** — Enter the executable on the selected Runner and provide each argument on a separate line. The command starts under the agent when the session loads tools. Paste only the executable in the program field. The arguments field supplies its argument list. On Windows, use a native executable such as `node.exe` with the package's entry point if a package-manager shim is unavailable to the agent.
 
 Once added, a server is enabled for new sessions. The list shows the saved configuration. Ask an agent in a new session to list or call a read-only tool to test it. Disable or remove the entry to omit it from future sessions. Close running sessions if access needs to stop immediately. HapiX-managed tool server names begin with `hapi-plugin-`. Other servers configured directly in the agent remain in the agent's native settings.

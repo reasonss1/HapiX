@@ -184,6 +184,7 @@ export const ExternalRefsSchema = z.array(ExternalRefSchema)
 export type ExternalRefs = z.infer<typeof ExternalRefsSchema>
 
 export const MetadataSchema = z.object({
+    knowledgeProject: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), name: z.string().max(90) }).optional(),
     path: z.string(),
     host: z.string(),
     version: z.string().optional(),

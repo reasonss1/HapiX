@@ -84,7 +84,6 @@ import SettingsShortcutsPage from '@/routes/settings/shortcuts'
 import SettingsVoicePage from '@/routes/settings/voice'
 import SettingsVoiceVoicesPage from '@/routes/settings/voice-voices'
 import SettingsVoiceAdvancedPage from '@/routes/settings/voice-advanced'
-import SettingsPluginsPage from '@/routes/settings/plugins'
 import SettingsCodexSourcesPage from '@/routes/settings/codex-sources'
 import SettingsMachinesPage from '@/routes/settings/machines'
 import SettingsAboutPage from '@/routes/settings/about'
@@ -1562,10 +1561,11 @@ const settingsVoiceAdvancedRoute = createRoute({
     component: SettingsVoiceAdvancedPage,
 })
 
+const SettingsPluginsPage = lazy(() => import('@/routes/settings/plugins'))
 const settingsPluginsRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'plugins',
-    component: SettingsPluginsPage,
+    component: () => <Suspense fallback={<LoadingState />}><SettingsPluginsPage /></Suspense>,
 })
 
 const settingsCodexSourcesRoute = createRoute({

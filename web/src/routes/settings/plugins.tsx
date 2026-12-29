@@ -1,3 +1,5 @@
+import { SharedMcpSettings, type Migration } from '@/components/settings/SharedMcpSettings'
+import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { cloneElement, useId, useState, type FormEvent, type ReactElement } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -35,7 +37,7 @@ async function encodeSkillFiles(files: File[]) {
     }))
 }
 
-function PluginSettings(props: { api: ApiClient; machineId: string; agent: PluginAgent }) {
+function PluginSettings(props: { api: ApiClient; machineId: string; agent: PluginAgent; migrate?: (item: Migration) => void }) {
     const { t } = useTranslation()
     const [name, setName] = useState('')
     const [transport, setTransport] = useState<'http' | 'stdio'>('http')
@@ -92,6 +94,15 @@ function PluginSettings(props: { api: ApiClient; machineId: string; agent: Plugi
         onError: () => setError(t('settings.plugins.requestFailed'))
     })
 
+    async function migrate() {
+        try {
+            const reply = await api.managePlugins(machineId, { action: 'xiaomaqueUrl', agent })
+            if (!reply.ok || !reply.migrationUrl) throw new Error()
+            props.migrate?.({ agent, machineId, url: reply.migrationUrl })
+            requestAnimationFrame(() => document.getElementById('shared-mcp')?.scrollIntoView())
+        } catch { setError(t('shared.upgrade')) }
+    }
+
     function addMcp(event: FormEvent) {
         event.preventDefault()
         const parsedName = PluginNameSchema.safeParse(name.trim())
@@ -101,6 +112,11 @@ function PluginSettings(props: { api: ApiClient; machineId: string; agent: Plugi
         if (!parsedName.success || !config.success) {
             setError(t('settings.plugins.invalidMcp'))
             setStatus('')
+            return
+        }
+        if (props.migrate && parsedName.data === 'xiaomaque' && config.data.transport === 'http') {
+            props.migrate({ agent, machineId, url: config.data.url, newEntry: true })
+            requestAnimationFrame(() => document.getElementById('shared-mcp')?.scrollIntoView())
             return
         }
         mutation.mutate({ action: 'addMcp', agent, entry: { name: parsedName.data, config: config.data, enabled: true } })
@@ -140,6 +156,8 @@ function PluginSettings(props: { api: ApiClient; machineId: string; agent: Plugi
                     <button type="button" className={buttonClass} disabled={busy} onClick={() => mutation.mutate({ action: 'toggleMcp', agent, name: entry.name, enabled: !entry.enabled })}>
                         {t(entry.enabled ? 'settings.plugins.disable' : 'settings.plugins.enable')}
                     </button>
+                    {props.migrate && entry.name === 'xiaomaque' && entry.enabled && entry.transport === 'http' ?
+                        <button type="button" className={buttonClass} disabled={busy} onClick={() => void migrate()}>{t('shared.migrate')}</button> : null}
                     {removing === entry.name ? <>
                         <button type="button" className={buttonClass} disabled={busy} onClick={() => mutation.mutate({ action: 'removeMcp', agent, name: entry.name })}>
                             {t('settings.plugins.confirmRemove')}
@@ -190,7 +208,9 @@ function PluginSettings(props: { api: ApiClient; machineId: string; agent: Plugi
 
 export default function SettingsPluginsPage() {
     const { t } = useTranslation()
-    const { api } = useAppContext()
+    const { api, token } = useAppContext()
+    const owner = getNamespaceFromToken(token) === 'default'
+    const [migration, setMigration] = useState<Migration>()
     const { machines, isLoading, error, refetch } = useMachines(api, true)
     const [machineId, setMachineId] = useState('')
     const [agent, setAgent] = useState<PluginAgent>('codex')
@@ -198,6 +218,8 @@ export default function SettingsPluginsPage() {
     const supportsPlugins = machine?.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.PluginManagement)
 
     return <SettingsPageContent description={t('settings.plugins.description')}>
+        {api && owner ? <SharedMcpSettings api={api} migration={migration} clear={() => setMigration(undefined)}/> : null}
+        <h2 className="text-base font-semibold">{t('shared.local')}</h2>
         {isLoading ? <p className={noteClass} role="status">{t('loading.machines')}</p> : null}
         {error ? <div className="space-y-2">
             <p role="alert" className={noteClass}>{t('settings.plugins.requestFailed')}</p>
@@ -215,7 +237,7 @@ export default function SettingsPluginsPage() {
                 </select></Field>
             </div>
             {machine ? (supportsPlugins
-                ? <PluginSettings key={`${machine.id}:${agent}`} api={api} machineId={machine.id} agent={agent} />
+                ? <PluginSettings migrate={owner ? setMigration : undefined} key={`${machine.id}:${agent}`} api={api} machineId={machine.id} agent={agent} />
                 : <p className={noteClass}>{t('settings.plugins.upgrade')}</p>) : null}
         </> : null}
     </SettingsPageContent>

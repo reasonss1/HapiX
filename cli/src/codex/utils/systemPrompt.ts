@@ -1,3 +1,4 @@
+import { knowledgeInstructions } from '@/modules/common/knowledgeInstructions'
 /**
  * Codex-specific system prompt for local mode.
  *
@@ -33,9 +34,9 @@ export const MCP_DISCOVERY_INSTRUCTION = trimIdent(`
  * The system prompt to inject via developer_instructions in local mode.
  * Session-summary contract is resolved at call time (hub toggle / env).
  */
-export function getCodexSystemPrompt(env: NodeJS.ProcessEnv = process.env, hasMcpPlugins = false): string {
+export function getCodexSystemPrompt(env: NodeJS.ProcessEnv = process.env, hasMcpPlugins = false, hasLibrary = false): string {
     const instructions = hasMcpPlugins ? `${TITLE_INSTRUCTION}\n\n${MCP_DISCOVERY_INSTRUCTION}` : TITLE_INSTRUCTION
-    return withSessionSummaryInstruction(withSessionJobInstruction(instructions), env)
+    return withSessionSummaryInstruction(withSessionJobInstruction(hasLibrary ? instructions + knowledgeInstructions : instructions), env)
 }
 
 /** Alias kept for existing call sites / tests that expect a string constant name. */

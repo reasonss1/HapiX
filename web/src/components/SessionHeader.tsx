@@ -1,3 +1,4 @@
+import { KnowledgeDialog } from './KnowledgeDialog'
 import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
@@ -264,6 +265,7 @@ export function SessionHeader(props: {
     const [renameOpen, setRenameOpen] = useState(false)
     const [linkPrOpen, setLinkPrOpen] = useState(false)
     const [exportOpen, setExportOpen] = useState(false)
+    const [knowledgeOpen, setKnowledgeOpen] = useState(false)
     const [archiveOpen, setArchiveOpen] = useState(false)
     const [deleteOpen, setDeleteOpen] = useState(false)
     const [isSyncingCodex, setIsSyncingCodex] = useState(false)
@@ -647,6 +649,7 @@ export function SessionHeader(props: {
                 onExport={() => setExportOpen(true)}
                 onSyncCodex={api && codexSessionId && !session.active ? handleSyncCodex : undefined}
                 onSyncPi={api && piSessionId && !session.active ? handleSyncPi : undefined}
+                onKnowledge={api ? () => setKnowledgeOpen(true) : undefined}
                 onArchive={() => setArchiveOpen(true)}
                 onReopen={props.canReopen === false ? undefined : handleReopen}
                 reopenDisabledReason={isArchiving ? t('dialog.archive.confirming') : props.reopenDisabledReason}
@@ -698,13 +701,15 @@ export function SessionHeader(props: {
                 api={api}
             />
 
-            <ArchiveSessionDialog
+            {knowledgeOpen && api ? <KnowledgeDialog api={api} sessionId={session.id} onClose={() => setKnowledgeOpen(false)}/> : null}
+            {archiveOpen ? <ArchiveSessionDialog
+                api={api} sessionId={session.id}
                 isOpen={archiveOpen}
                 onClose={() => setArchiveOpen(false)}
                 sessionName={title}
                 onConfirm={backgroundArchive}
                 isPending={isPending}
-            />
+            /> : null}
 
             <DeleteSessionDialog
                 api={api}

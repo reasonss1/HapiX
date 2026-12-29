@@ -1,3 +1,5 @@
+import { sharedMcpAgent } from './sharedMcp'
+import type { Registry } from '../../sharedMcp/registry'
 import { Hono } from 'hono'
 import { MachineDeletionError } from '../../sync/machineDeletionError'
 import { compress } from 'hono/compress'
@@ -87,7 +89,8 @@ type CliRouteConfiguration = {
 export function createCliRoutes(
     getSyncEngine: () => SyncEngine | null,
     todo: TodoAgentConfig | null = null,
-    readConfiguration: () => CliRouteConfiguration = getConfiguration
+    readConfiguration: () => CliRouteConfiguration = getConfiguration,
+    registry?: Registry
 ): Hono<CliEnv> {
     const app = new Hono<CliEnv>()
     app.onError((error, c) => {
@@ -137,6 +140,7 @@ export function createCliRoutes(
         }
     })
 
+    if (registry) app.route('/shared-mcp', sharedMcpAgent(registry))
     app.route('/todo-mcp', createTodoAgentRoutes(todo))
 
     app.post('/sessions', async (c) => {

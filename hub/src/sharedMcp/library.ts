@@ -1,0 +1,141 @@
+import { createHash } from 'node:crypto'
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
+import { ProjectName, type SharedConnection } from '@hapi/protocol'
+import { z } from 'zod'
+import { BridgeError, type Remote } from './transport'
+
+const book = z.object({ book_id: z.string(), name: z.string() })
+const doc = z.object({
+    doc_id: z.number().int().positive(), version: z.string(), book_id: z.string(), title: z.string(), folder: z.string()
+})
+export type Doc = z.infer<typeof doc>
+const id = z.number().int().positive()
+export const readTools = ['library_list_books', 'library_list_docs', 'library_search', 'library_get_doc',
+    'library_get_doc_section', 'library_get_doc_outline']
+export const requiredTools = [...readTools.slice(0, 4), 'library_create_doc', 'library_update_doc']
+
+export function libraryScope(ns: string, config: SharedConnection) {
+    return createHash('sha256').update(JSON.stringify([ns, config.url, config.book])).digest('hex')
+}
+
+export function documentLink(config: SharedConnection, result: Doc) {
+    return { title: result.title, url: new URL('./#doc=' + result.doc_id, config.url).href }
+}
+
+export async function libraryCall(remote: Remote, name: string, args: Record<string, unknown>) {
+    const reply = await remote.call(name, args)
+    if (reply.isError || !reply.structuredContent) throw new BridgeError(
+        name === 'library_update_doc' || name === 'library_create_doc' ? 'conflict' : 'library_error')
+    return reply.structuredContent
+}
+
+export async function listBooks(remote: Remote) {
+    return z.array(book).parse((await libraryCall(remote, 'library_list_books', {})).books)
+}
+
+export async function readDocument(remote: Remote, bookId: string, docId: number, version?: string) {
+    let text = ''
+    let offset = 0
+    for (;;) {
+        const part = doc.extend({ text: z.string(), next_offset: id.nullable() }).parse(
+            await libraryCall(remote, 'library_get_doc', { doc_id: docId, version, offset, limit: 24000 }))
+        if (part.book_id !== bookId || part.doc_id !== docId || (version && part.version !== version)) throw new BridgeError('conflict')
+        version = part.version
+        text += part.text
+        if (!part.next_offset) return { ...part, text }
+        if (part.next_offset <= offset || text.length > 512000) throw new BridgeError('too_large')
+        offset = part.next_offset
+    }
+}
+
+export async function findProjectDocs(remote: Remote, bookId: string, project: string) {
+    const docs: Doc[] = []
+    let after = 0
+    let pages = 0
+    for (;;) {
+        if (++pages > 40) throw new BridgeError('too_large')
+        const page = z.object({ items: z.array(doc), next_after_id: id.nullable() }).parse(
+            await libraryCall(remote, 'library_search', { query: project, book_id: bookId, after_id: after, limit: 50 }))
+        docs.push(...page.items.filter(row => row.book_id === bookId &&
+            (row.folder === project || row.folder.startsWith(project + ' / '))))
+        if (!page.next_after_id) return docs
+        if (page.next_after_id <= after || docs.length > 2000) throw new BridgeError('too_large')
+        after = page.next_after_id
+    }
+}
+
+export function savedDoc(value: unknown, bookId: string) {
+    const saved = doc.parse(value)
+    if (saved.book_id !== bookId) throw new BridgeError('invalid_result')
+    return saved
+}
+
+export function agentTools(tools: Tool[], config: SharedConnection): Tool[] {
+    const enabled = tools.filter(t => config.tools.includes(t.name))
+    if (config.name !== 'xiaomaque') return enabled
+    const result = enabled.filter(t => readTools.includes(t.name))
+    const field = { type: 'string' }
+    if (result.some(t => t.name === 'library_search') && result.some(t => t.name === 'library_get_doc')) result.push({
+        name: 'project_context', description: '读取项目共识。省略 project 时使用当前仓库在 HapiX 里绑定的目录，或直接指定项目名称。',
+        inputSchema: { type: 'object', properties: { project: field }, additionalProperties: false },
+        annotations: { readOnlyHint: true }
+    })
+    if (enabled.some(t => t.name === 'library_create_doc')) result.push({
+        name: 'create_draft', description: '仅按用户明确要求，在项目的草稿目录新建 Markdown 文档。',
+        inputSchema: { type: 'object', properties: { project: field, title: field, markdown: field }, required: ['project','title','markdown'] }
+    })
+    if (enabled.some(t => t.name === 'library_update_doc')) result.push({
+        name: 'edit_draft', description: '仅按用户明确要求，在已读的草稿中唯一替换 old_text。必须提供最新版本。',
+        inputSchema: { type: 'object', properties: { doc_id: { type: 'integer' }, version: field, old_text: field, markdown: field },
+            required: ['doc_id','version','old_text','markdown'] }
+    })
+    return result
+}
+
+export function asResult(data: Record<string, unknown>): CallToolResult {
+    return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data }
+}
+
+export async function projectContext(remote: Remote, config: SharedConnection, args: Record<string, unknown>,
+    bindings: { identity: string; project: string }[]) {
+    const request = z.strictObject({ project: ProjectName.optional(), repository: z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(args)
+    const project = request.project ?? bindings.find(row => row.identity === request.repository)?.project
+    if (!project || !config.book) return asResult({ found: false, reason: '请指定项目名称' })
+    const docs = await findProjectDocs(remote, config.book, project)
+    const page = docs.find(d => d.folder === project && d.title === '项目共识')
+    if (!page) return asResult({ found: false, project })
+    const content = await readDocument(remote, config.book, page.doc_id, page.version)
+    return asResult({ found: true, project, ...page, ...documentLink(config, page),
+        text: content.text.slice(-8000), truncated: content.text.length > 8000 })
+}
+
+// Never pass Agent-supplied folder, book, or arbitrary update modes through to the writer.
+export async function callLibrary(remote: Remote, config: SharedConnection, name: string, args: Record<string, unknown>) {
+    if (!config.book) throw new BridgeError('not_configured')
+    const markdown = z.string().trim().min(1).max(200000)
+    if (name === 'create_draft') {
+        const input = z.strictObject({ project: ProjectName, title: z.string().min(1).max(256), markdown }).parse(args)
+        const saved = savedDoc(await libraryCall(remote, 'library_create_doc', { book_id: config.book,
+            folders: [input.project, '草稿'], title: input.title, markdown: input.markdown }), config.book)
+        return asResult({ ...saved, ...documentLink(config, saved) })
+    }
+    if (name === 'edit_draft') {
+        const input = z.strictObject({ doc_id: id, version: z.string().min(1), old_text: z.string().min(1), markdown }).parse(args)
+        const current = await readDocument(remote, config.book, input.doc_id, input.version)
+        const path = current.folder.split(' / ')
+        if (path.length !== 2 || path[1] !== '草稿') throw new BridgeError('denied')
+        const saved = savedDoc(await libraryCall(remote, 'library_update_doc', { ...input, mode: 'replace_text' }), config.book)
+        return asResult({ ...saved, ...documentLink(config, saved) })
+    }
+    if (name === 'library_list_books') {
+        return asResult({ books: (await listBooks(remote)).filter(b => b.book_id === config.book) })
+    }
+    if (name === 'library_list_docs' || name === 'library_search') {
+        const page = await libraryCall(remote, name, { ...args, book_id: config.book })
+        const items = z.array(doc.passthrough()).parse(page.items).filter(d => d.book_id === config.book)
+        return asResult({ ...page, items: items.map(d => ({ ...d, ...documentLink(config, d) })) })
+    }
+    if (!readTools.includes(name)) throw new BridgeError('denied')
+    const data = await libraryCall(remote, name, args)
+    return asResult({ ...data, ...documentLink(config, savedDoc(data, config.book)) })
+}

@@ -13,16 +13,23 @@ import { logger } from '@/ui/logger'
 export const HUB_TODO_ENV_VARS = ['HAPI_API_URL', 'HAPI_HOME', 'CLI_API_TOKEN', 'HAPI_EXTRA_HEADERS_JSON']
 
 export async function requestHubTodo(path: 'status' | 'tools' | 'call', body?: unknown) {
+    return requestHubMcp('todo-mcp/' + path, body, path === 'status' ? 5_000 : 30_000)
+}
+
+export async function requestHubMcp(path: string, body?: unknown, timeout = 30_000) {
     const response = await axios.request({
-        url: `${configuration.apiUrl.replace(/\/+$/, '')}/cli/todo-mcp/${path}`,
+        url: `${configuration.apiUrl.replace(/\/+$/, '')}/cli/${path}`,
         method: body === undefined ? 'GET' : 'POST',
         headers: buildHubRequestHeaders({ Authorization: `Bearer ${getAuthToken()}` }),
         data: body,
-        timeout: path === 'status' ? 5_000 : 30_000,
+        timeout,
         maxRedirects: 0,
         validateStatus: () => true,
     })
-    if (response.status !== 200) throw new Error(`Hub Todo MCP request failed (HTTP ${response.status})`)
+    if (response.status !== 200) {
+        const code = response.data?.code
+        throw new Error('Hub MCP request failed, HTTP ' + response.status + (typeof code === 'string' && /^[a-z_]{1,32}$/.test(code) ? ' ' + code : ''))
+    }
     return response.data as unknown
 }
 
@@ -42,13 +49,17 @@ export async function loadHubTodoServers(): Promise<Record<string, HappyCliComma
 
 /** A remote device needs only HAPI, never the Hub's command path or Microsoft tokens. */
 export function createHubTodoMcpServer(request: typeof requestHubTodo = requestHubTodo) {
-    const server = new Server({ name: 'hapi-hub-todo', version: '1.0.0' }, { capabilities: { tools: {} } })
+    return createHubToolProxy('hapi-hub-todo', request)
+}
+
+export function createHubToolProxy(name: string, request: typeof requestHubTodo) {
+    const server = new Server({ name, version: '1.0.0' }, { capabilities: { tools: {} } })
     server.setRequestHandler(ListToolsRequestSchema, async () => ListToolsResultSchema.parse(await request('tools')))
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
         try {
             return CallToolResultSchema.parse(await request('call', { name: params.name, arguments: params.arguments ?? {} }))
         } catch (error) {
-            return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Hub Todo MCP unavailable' }] }
+            return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Hub MCP unavailable' }] }
         }
     })
     return server

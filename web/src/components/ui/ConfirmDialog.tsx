@@ -28,6 +28,7 @@ type ConfirmDialogProps = {
     onBackgroundError?: (message: string) => void
     destructive?: boolean
     centerTitle?: boolean
+    children?: React.ReactNode
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
@@ -99,6 +100,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
                     </DialogDescription>
                 </DialogHeader>
 
+                {props.children}
                 {error ? (
                     <div className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
                         {error}

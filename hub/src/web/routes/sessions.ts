@@ -1,3 +1,5 @@
+import type { KnowledgeArchive } from '../../sharedMcp/archive'
+import { KnowledgeRequest } from '@hapi/protocol'
 import { compareSessionSummaries } from '@hapi/protocol'
 import {
     ATTACHED_JOB_STALE_MS,
@@ -72,6 +74,7 @@ const MAX_CONTENT_SEARCH_REQUEST_BYTES = MAX_CONTENT_SEARCH_SESSION_SCOPE_BYTES 
 const MAX_CONTENT_SEARCH_QUERY_CHARACTERS = 200
 
 export type SessionsRouteOptions = {
+    knowledge?: KnowledgeArchive
     isGithubPrAwarenessEnabled?: () => boolean
 }
 
@@ -1126,7 +1129,29 @@ export function createSessionsRoutes(
         return c.json({ success: true as const })
     })
 
-    app.post('/sessions/:id/archive', async (c) => {
+    app.get('/sessions/:id/knowledge', c => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine)
+        if (access instanceof Response) return access
+        return c.json(options.knowledge?.status(access.session) ?? { available: false, projects: [] })
+    })
+
+    app.post('/sessions/:id/knowledge', bodyLimit({ maxSize: 4096 }), async c => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine)
+        if (access instanceof Response) return access
+        const parsed = KnowledgeRequest.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success || !options.knowledge) return c.json({ code: 'invalid' }, 400)
+        try {
+            return c.json(options.knowledge.enqueue(access.session, parsed.data.project, parsed.data.retryId))
+        } catch {
+            return c.json({ code: 'knowledge_unavailable' }, 409)
+        }
+    })
+
+    app.post('/sessions/:id/archive', bodyLimit({ maxSize: 4096 }), async (c) => {
         // tiann/hapi#916: relax the blanket `requireActive: true` guard so
         // the endpoint is idempotent for already-archived rows AND can clean
         // up split-brain rows after a hub-restart cascade (inactive in cache
@@ -1143,11 +1168,24 @@ export function createSessionsRoutes(
             return sessionResult
         }
 
+        const body = await c.req.json().catch(() => null)
+        const requested = body?.knowledge === undefined ? null : KnowledgeRequest.safeParse(body.knowledge)
+        if (requested && !requested.success) return c.json({ code: 'invalid_project' }, 400)
+        const complete = (alreadyArchived = false) => {
+            const result = { ok: true, ...(alreadyArchived ? { alreadyArchived: true } : {}) }
+            if (!requested?.success) return c.json(result)
+            // Archive success and document delivery have independent lifecycles.
+            try {
+                const receipt = options.knowledge?.enqueue(sessionResult.session, requested.data.project)
+                if (receipt) return c.json({ ...result, knowledge: receipt })
+            } catch { /* the original session is still archived */ }
+            return c.json({ ...result, knowledgeError: true })
+        }
         const lifecycleState = sessionResult.session.metadata?.lifecycleState
         const runnerOwned = sessionResult.session.metadata?.startedBy === 'runner'
             || sessionResult.session.metadata?.startedFromRunner === true
         if (!runnerOwned && !sessionResult.session.active && lifecycleState === 'archived') {
-            return c.json({ ok: true, alreadyArchived: true })
+            return complete(true)
         }
 
         // tiann/hapi#1820: `idle` is a live lifecycle too — a session the hub
@@ -1166,7 +1204,7 @@ export function createSessionsRoutes(
             }
             throw error
         }
-        return c.json({ ok: true })
+        return complete()
     })
 
     app.post('/sessions/:id/model-error/acknowledge', async (c) => {

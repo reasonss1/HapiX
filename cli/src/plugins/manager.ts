@@ -129,6 +129,11 @@ export class PluginManager {
         try {
             const { agent } = request
             let installed: string | undefined
+            if (request.action === 'xiaomaqueUrl') {
+                const config = (await this.read())[agent].find(item => item.name === 'xiaomaque')?.config
+                if (config?.transport !== 'http') throw new PluginError('notFound')
+                return { ok: true, migrationUrl: config.url, mcp: [], skills: [] }
+            }
             if (request.action === 'installSkill') {
                 installed = await installSkill(this.skillRoot(agent), request.files)
             } else if (request.action !== 'list') {

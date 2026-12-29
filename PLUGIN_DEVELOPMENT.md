@@ -2,12 +2,21 @@
 
 接入现成的 MCP 服务或 Skill 可直接按下面的步骤配置。想改 HapiX 的插件能力，先按[二次开发指南](DEVELOPMENT.md#准备源码)安装依赖，再用[模拟连接器做本地测试](#开发与检查)。完整配置说明见 [MCP 与 Skills 指南](docs/guide/plugins.md)。
 
-## 两种接入方式
+## 接入方式
 
 | 能力 | 运行位置 | 接入方式 |
 | --- | --- | --- |
+| 中台共享 MCP | Hub | 「设置 → 插件 → 添加共享 MCP」连接 HTTPS 服务，支持 Bearer 和自定义 X- 请求头。见[小麻雀接入和工程归档](docs/design/shared-mcp-knowledge.md)。 |
 | 设备 MCP 与 Skills | 选定的 Runner | 受信任的 Runner 设置 `HAPI_ENABLE_PLUGIN_MANAGEMENT=1`，在「设置 → 插件」选择设备和 Agent，保存后新建会话 |
 | Microsoft To Do | Hub | 在 Hub 设置 `HAPI_TODO_MCP_COMMAND` 为已完成授权的连接器程序绝对路径，`HAPI_TODO_NAMESPACE` 为允许访问的命名空间 |
+
+## 中台共享与小麻雀归档
+
+共享服务由默认命名空间的管理员配置。设备仅启用经授权的工具，独立于设备插件管理开关。新会话启动时查询 `/cli/shared-mcp`，通过内置 `hapi shared-mcp <name>` 代理转发发现和调用请求。密钥加密保存在数据库，主密钥为 Hub 数据目录下的 `shared-mcp.key`。备份时另行安全保管主密钥。
+
+设置使用 `/api/shared-mcp`，单会话的整理与查询使用 `/api/sessions/:id/knowledge`。原归档请求可选传入 `knowledge.project`，归档成功后独立排队。数据表由 Hub 启动时建立。整理使用会话所属 Runner 的隔离 Codex RPC，不依赖小秘书的规划设备设置。
+
+在仓库根目录执行 `bun run test:hub ./src/sharedMcp` 运行模拟测试。将 `HAPI_TEST_XMQ_CHECKOUT` 设为已安装依赖的小麻雀源码目录可同时运行跨仓库测试。测试使用临时实例、临时授权、模拟模型回复和真实 CLI，无需正式 Key。
 
 ## 在设备接入 MCP 与 Skills
 

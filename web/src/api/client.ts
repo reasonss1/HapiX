@@ -1,3 +1,4 @@
+import type { SharedConnection, ConnectionInput, McpProbe, KnowledgeStatus, KnowledgeReceipt } from '@hapi/protocol'
 import { HubClock } from '@/lib/hubClock'
 import type { AttachedJob } from '@hapi/protocol'
 import type { BranchConversationRequest, BranchConversationResponse } from '@hapi/protocol/apiTypes'
@@ -109,6 +110,10 @@ export type RetryIndeterminateMessageResponse =
 
 export type ProviderCredentialSource = 'env' | 'settings' | 'none'
 
+export type SessionArchiveOptions = {
+    project: string
+    onReceipt: (receipt?: KnowledgeReceipt) => void
+}
 export type RunnerEnrollment = { code: string; expiresAt: number }
 
 export interface MaskedCredentialStatus {
@@ -996,11 +1001,22 @@ export class ApiClient {
         )
     }
 
-    async archiveSession(sessionId: string): Promise<void> {
-        await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, {
-            method: 'POST',
-            body: JSON.stringify({})
+    knowledgeStatus(sessionId: string) {
+        return this.request<KnowledgeStatus>('/api/sessions/' + encodeURIComponent(sessionId) + '/knowledge')
+    }
+
+    saveKnowledge(sessionId: string, project: string, retryId?: string) {
+        return this.request<KnowledgeReceipt>('/api/sessions/' + encodeURIComponent(sessionId) + '/knowledge', {
+            method: 'POST', body: JSON.stringify({ project, retryId })
         })
+    }
+
+    async archiveSession(sessionId: string, options?: SessionArchiveOptions): Promise<void> {
+        const result = await this.request<{ knowledge?: KnowledgeReceipt }>(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, {
+            method: 'POST',
+            body: JSON.stringify(options ? { knowledge: { project: options.project } } : {})
+        })
+        options?.onReceipt(result.knowledge)
     }
 
     async acknowledgeModelError(sessionId: string, eventId: string): Promise<void> {
@@ -1220,6 +1236,30 @@ export class ApiClient {
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(requestId)}/deny`, {
             method: 'POST',
             body: JSON.stringify(options ?? {})
+        })
+    }
+
+    sharedConnections() {
+        return this.request<SharedConnection[]>('/api/shared-mcp')
+    }
+
+    testConnection(config: ConnectionInput) {
+        return this.request<McpProbe>('/api/shared-mcp/test', { method: 'POST', body: JSON.stringify(config) })
+    }
+
+    createEngineeringBook(config: ConnectionInput) {
+        return this.request<McpProbe>('/api/shared-mcp/create-book', { method: 'POST', body: JSON.stringify(config) })
+    }
+
+    saveConnection(config: ConnectionInput, tools: string[], book?: string, revision?: string) {
+        return this.request<SharedConnection[]>('/api/shared-mcp', {
+            method: 'POST', body: JSON.stringify({ config, selection: { tools, book }, revision })
+        })
+    }
+
+    changeConnection(item: SharedConnection, enabled?: boolean) {
+        return this.request<SharedConnection[]>('/api/shared-mcp/' + encodeURIComponent(item.name), {
+            method: enabled === undefined ? 'DELETE' : 'PATCH', body: JSON.stringify({ revision: item.revision, enabled })
         })
     }
 

@@ -1,3 +1,7 @@
+import { KnowledgeArchive } from '../sharedMcp/archive'
+import { Registry } from '../sharedMcp/registry'
+import { McpVault } from '../sharedMcp/vault'
+import { sharedMcpSettings } from './routes/sharedMcp'
 import { Hono } from 'hono'
 import { compress } from 'hono/compress'
 import { cors } from 'hono/cors'
@@ -409,7 +413,8 @@ export function createWebApp(options: {
         ? { namespace: todoNamespace, connector: new TodoMcp(todoCommand), accountKey: todoAccountKey, dataDir: configuration.dataDir,
             onBatchReady: options.onTodoReady, onAnalysisReady: options.onTodoReady }
         : null
-    app.route('/cli', createCliRoutes(options.getSyncEngine, todoConfig))
+    const registry = new Registry(options.store.knowledge, new McpVault(configuration.dataDir))
+    app.route('/cli', createCliRoutes(options.getSyncEngine, todoConfig, getConfiguration, registry))
 
     app.route('/api', createAuthRoutes(options.jwtSecret, options.store))
     app.route('/api', createBindRoutes(options.jwtSecret, options.store))
@@ -429,10 +434,13 @@ export function createWebApp(options: {
     app.route('/api', createFeaturesRoutes())
     app.route('/api', createPasskeyManagementRoutes(passkeyDeps))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
-    app.route('/api', createSessionsRoutes(options.getSyncEngine))
+    const knowledge = new KnowledgeArchive(options.store, registry, options.getSyncEngine)
+    options.onTodoReady?.(knowledge)
+    app.route('/api', createSessionsRoutes(options.getSyncEngine, { knowledge }))
     app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
+    app.route('/api/shared-mcp', sharedMcpSettings(registry))
     app.route('/api', createPluginRoutes(options.getSyncEngine))
     app.route('/api/todo', createTodoRoutes(options.store, options.getSyncEngine, todoConfig))
     app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir }))

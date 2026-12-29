@@ -136,6 +136,10 @@ export class MessageStore {
         return getAllMessages(this.db, sessionId)
     }
 
+    getArchivePage(sessionId: string, through: number): StoredMessage[] {
+        return getMessages(this.db, sessionId, 100, through)
+    }
+
     getMessagesAfterSeq(sessionId: string, afterSeq: number): StoredMessage[] {
         return getMessagesAfterSeq(this.db, sessionId, afterSeq)
     }

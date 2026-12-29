@@ -19,8 +19,8 @@ export function resolveMcpConfigArg(
     const configJson = JSON.stringify({ mcpServers });
     // The Hub bridge carries the device's HAPI credential in its MCP env.
     // Keep that value out of Claude's process arguments on every platform.
-    const hubTodo = mcpServers['hapi-todo'] as { env?: { CLI_API_TOKEN?: string } } | undefined;
-    const useFile = Boolean(hubTodo?.env?.CLI_API_TOKEN) || (options?.useFile ?? process.platform === 'win32');
+    const hasHubEnv = Object.keys(mcpServers).some(name => name === 'hapi-todo' || name.startsWith('hapi-shared-'))
+    const useFile = hasHubEnv || (options?.useFile ?? process.platform === 'win32')
     if (!useFile) {
         return { value: configJson };
     }

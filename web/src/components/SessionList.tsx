@@ -1,3 +1,4 @@
+import { KnowledgeDialog } from './KnowledgeDialog'
 import { isLiveLifecycleState } from '@hapi/protocol/sessionLifecycle'
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -1578,6 +1579,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
     const [renameOpen, setRenameOpen] = useState(false)
     const [linkPrOpen, setLinkPrOpen] = useState(false)
     const [exportOpen, setExportOpen] = useState(false)
+    const [knowledgeOpen, setKnowledgeOpen] = useState(false)
     const [archiveOpen, setArchiveOpen] = useState(false)
     const [dissolveOpen, setDissolveOpen] = useState(false)
     const githubPrAwarenessEnabled = Boolean(features?.githubPrAwareness.enabled)
@@ -1625,7 +1627,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
     )
     const [reopenError, setReopenError] = useState<string | null>(null)
     const holdPanel = useContext(CollapsiblePanelHoldContext)
-    const overlayOpen = menuOpen || renameOpen || linkPrOpen || exportOpen || archiveOpen || dissolveOpen || forkFlowOpen || reopenError !== null
+    const overlayOpen = menuOpen || renameOpen || linkPrOpen || exportOpen || archiveOpen || knowledgeOpen || dissolveOpen || forkFlowOpen || reopenError !== null
     useEffect(() => {
         if (!overlayOpen || !holdPanel) return
         holdPanel(true)
@@ -1748,7 +1750,11 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
             setArchiveOpen(true)
             return
         }
-        void backgroundArchive()
+        if (!api?.knowledgeStatus) return void backgroundArchive()
+        void api.knowledgeStatus(s.id).then(state => {
+            if (state.available) setArchiveOpen(true)
+            else void backgroundArchive()
+        }, () => setArchiveOpen(true))
     }
 
     const supportsCurrentFork = s.active && s.metadata?.flavor === 'codex'
@@ -1942,6 +1948,7 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                     ? () => forkFlow.openFork()
                     : undefined}
                 forkDisabledReason={forkDisabledReason}
+                onKnowledge={api ? () => setKnowledgeOpen(true) : undefined}
                 onArchive={() => setArchiveOpen(true)}
                 onDissolveGroup={canDissolveGroup ? () => setDissolveOpen(true) : undefined}
                 onReopen={cursorReopenDisabledReason ? undefined : () => void handleReopen()}
@@ -2043,8 +2050,10 @@ const SessionItem = memo(function SessionItem(props: SessionItemProps) {
                 />
             ) : null}
 
+            {knowledgeOpen && api ? <KnowledgeDialog api={api} sessionId={s.id} onClose={() => setKnowledgeOpen(false)}/> : null}
             {archiveOpen ? (
                 <ArchiveSessionDialog
+                    api={api} sessionId={s.id}
                     isOpen={true}
                     onClose={() => setArchiveOpen(false)}
                     sessionName={sessionName}

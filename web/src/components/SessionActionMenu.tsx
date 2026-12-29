@@ -85,6 +85,7 @@ type SessionActionMenuProps = {
     onSyncCodex?: () => void
     onSyncPi?: () => void
     onArchive: () => void
+    onKnowledge?: () => void
     /** Present on a group leader whose group still has sessions to archive. */
     onDissolveGroup?: () => void
     onReopen?: () => void
@@ -571,6 +572,13 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     >
                         <ArchiveIcon className="h-[18px] w-[18px] text-red-500" />
                         {t('sessions.members.dissolve')}
+                    </button>
+                ) : null}
+                {props.onKnowledge ? (
+                    <button type="button" role="menuitem" className={baseItemClassName}
+                        onClick={() => { onClose(); props.onKnowledge?.() }}>
+                        <ArchiveIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
+                        {t('shared.archive')}
                     </button>
                 ) : null}
                 {canArchive ? (

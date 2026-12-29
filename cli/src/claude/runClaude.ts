@@ -1,3 +1,4 @@
+import { knowledgeProject } from '@/plugins/project'
 import { logger } from '@/ui/logger';
 import { loop } from '@/claude/loop';
 import { AgentState, SessionEffort, SessionModel } from '@/api/types';
@@ -329,10 +330,12 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     } catch (error) {
         logger.debug(`[claude] --version probe failed: ${error instanceof Error ? error.message : String(error)}`);
     }
+    const project = knowledgeProject(workingDirectory)
     const conversationHistory = claudeConversationHistoryCapabilities(claudeVersionOutput);
     session.updateMetadata((metadata) => ({
         ...metadata,
         path: metadata?.path ?? workingDirectory,
+        knowledgeProject: project,
         host: metadata?.host ?? 'unknown',
         capabilities: {
             ...metadata?.capabilities,

@@ -846,13 +846,14 @@ export function copyMessagesToSession(
 export function getMessages(
     db: Database,
     sessionId: string,
-    limit: number = 200
+    limit: number = 200,
+    through = Number.MAX_SAFE_INTEGER
 ): StoredMessage[] {
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 200
 
     const rows = prepareCached(db,
-        'SELECT * FROM messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?'
-    ).all(sessionId, safeLimit) as DbMessageRow[]
+        'SELECT * FROM messages WHERE session_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?'
+    ).all(sessionId, through, safeLimit) as DbMessageRow[]
 
     return rows.reverse().map(toStoredMessage)
 }

@@ -60,3 +60,4 @@ export * from './passkey'
 export * from './plugins'
 
 export * from './codexSources'
+export * from './sharedMcp'
