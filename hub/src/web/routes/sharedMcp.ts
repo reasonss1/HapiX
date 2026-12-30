@@ -29,7 +29,7 @@ export function sharedMcpSettings(registry: Registry) {
     app.post('/', async c => {
         const { config, selection, revision } = save.parse(await c.req.json())
         const ns = c.get('namespace')
-        await registry.save(ns, config, selection.tools, selection.book, revision)
+        await registry.save(ns, config, selection.tools, selection.book, revision, selection)
         return c.json(registry.list(ns))
     })
     app.patch('/:name', async c => {

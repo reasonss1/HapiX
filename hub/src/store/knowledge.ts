@@ -45,8 +45,8 @@ export class KnowledgeStore {
         this.db.query('DELETE FROM shared_mcp WHERE namespace=? AND name=?').run(ns, name)
     }
     projects(scope: string) {
-        return this.db.query<{ identity: string; project: string }, [string]>(
-            'SELECT identity,project FROM knowledge_projects WHERE scope=? ORDER BY project').all(scope)
+        return this.db.query<{ identity: string; project: string; position: number }, [string]>(
+            'SELECT identity,project,rowid AS position FROM knowledge_projects WHERE scope=? ORDER BY project').all(scope)
     }
     bind(scope: string, identity: string, project: string) {
         this.db.query('INSERT OR REPLACE INTO knowledge_projects VALUES(?,?,?)').run(scope, identity, project)
@@ -61,9 +61,14 @@ export class KnowledgeStore {
             "SELECT body FROM knowledge_jobs WHERE state IN ('pending','offline','writing') ORDER BY rowid"
         ).all().map(row => JSON.parse(row.body))
     }
-    put(job: ArchiveJob) {
-        this.db.query(`INSERT INTO knowledge_jobs VALUES(?,?,?,?,?) ON CONFLICT(id)
-            DO UPDATE SET state=excluded.state, body=excluded.body`)
+    // Submission order determines the latest receipt, even when a previous
+    // job is reused. Background progress must not reorder the receipts.
+    submit(job: ArchiveJob) {
+        this.db.query('INSERT OR REPLACE INTO knowledge_jobs VALUES(?,?,?,?,?)')
             .run(job.id, job.namespace, job.session, job.state, JSON.stringify(job))
+    }
+    put(job: ArchiveJob) {
+        this.db.query('UPDATE knowledge_jobs SET state=?,body=? WHERE id=?')
+            .run(job.state, JSON.stringify(job), job.id)
     }
 }

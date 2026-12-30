@@ -86,7 +86,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 
     return (
         <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="max-w-sm">
+            <DialogContent className="max-h-[calc(100dvh-24px)] max-w-sm overflow-y-auto">
                 <DialogHeader className={centerTitle ? 'pr-0' : undefined}>
                     <DialogTitle
                         className={centerTitle

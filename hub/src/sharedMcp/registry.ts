@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { type ConnectionInput, type McpProbe, type SharedConnection, PLUGIN_MCP_LIMIT } from '@hapi/protocol'
+import { type ConnectionInput, type McpProbe, type SharedConnection, type SharedSelection, PLUGIN_MCP_LIMIT } from '@hapi/protocol'
 import type { KnowledgeStore, SavedConnection } from '../store/knowledge'
-import { agentTools, callLibrary, libraryCall, libraryScope, listBooks, projectContext, requiredTools } from './library'
+import { agentTools, callLibrary, libraryCall, bindingScope, listBooks, projectContext, permittedBooks } from './library'
 import { BridgeError, connect, type Dial, type Remote } from './transport'
 import { McpVault } from './vault'
 
@@ -54,7 +54,7 @@ export class Registry {
         return this.probe(ns, config)
     }
 
-    async save(ns: string, config: ConnectionInput, tools: string[], book?: string, revision?: string) {
+    async save(ns: string, config: ConnectionInput, tools: string[], book?: string, revision?: string, options?: Pick<SharedSelection, 'allBooks' | 'followTools'>) {
         const input = this.input(ns, config)
         const test = await this.probe(ns, input)
         const exists = this.list(ns).find(row => row.name === config.name)
@@ -63,12 +63,13 @@ export class Registry {
         if (!tools.length || tools.some(name => !test.tools.some(t => t.name === name))) throw new BridgeError('tools_changed')
         const library = config.name === 'xiaomaque'
         const selected = test.books.find(b => b.book_id === book)
-        if (library && (!selected || !requiredTools.every(name => test.tools.some(t => t.name === name)))) {
-            throw new BridgeError('permissions')
-        }
+        if (library && book && !selected) throw new BridgeError('permissions')
+        const allBooks = library && (options?.allBooks ?? !book)
+        if (library && !allBooks && !selected) throw new BridgeError('permissions')
         const { key, ...publicFields } = input
         const row: SavedConnection = {
             ...publicFields, enabled: true, hasKey: !!key, revision: randomUUID(), tools,
+            allBooks, followTools: library && options?.followTools === true,
             book: selected?.book_id, bookName: selected?.name,
             sealed: key ? this.vault.seal(key, context(ns, config)) : undefined
         }
@@ -100,6 +101,12 @@ export class Registry {
         } finally { await remote.close() }
     }
 
+    bindings(ns: string, config: SharedConnection, books: McpProbe['books']) {
+        return books.flatMap(({ book_id }) =>
+            this.store.projects(bindingScope(ns, config, book_id)).map(row => ({ ...row, book: book_id }))
+        ).sort((a, b) => b.position - a.position)
+    }
+
     tools(ns: string, name: string) {
         return this.use(ns, name, async (remote, config) => ({ tools: agentTools(await remote.tools(), config) }))
     }
@@ -108,7 +115,11 @@ export class Registry {
         return this.use(ns, name, async (remote, config) => {
             if (!agentTools(await remote.tools(), config).some(t => t.name === tool)) throw new BridgeError('denied')
             if (name === 'xiaomaque' && tool === 'project_context') {
-                return projectContext(remote, config, args, this.store.projects(libraryScope(ns, config)))
+                const books = await permittedBooks(remote, config)
+                if (args.book_id !== undefined && !books.some(book => book.book_id === args.book_id)) {
+                    throw new BridgeError('denied')
+                }
+                return projectContext(remote, config, args, this.bindings(ns, config, books))
             }
             return name === 'xiaomaque' ? callLibrary(remote, config, tool, args) : remote.call(tool, args)
         })

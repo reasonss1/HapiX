@@ -10,7 +10,7 @@ To extend these integrations, see the [plugin development guide and local tests 
 
 ## Xiaomaque project knowledge
 
-Use the Xiaomaque preset with a dedicated key that grants full-text search, reading, document creation and editing in one engineering library. Select the library and save. Agents can read project context and, if enabled, work on drafts. Open a session menu to save progress or opt into documentation when archiving a session. The original device uses its configured Codex model to summarize visible, redacted messages. Review the project folder before saving. The session menu shows status, retry and private document links. See the [Chinese setup and troubleshooting guide](../design/shared-mcp-knowledge.md).
+Connect with a dedicated Xiaomaque key. New connections can search all libraries granted by that key. A read-only key works for browsing. Existing single-library connections keep their device access scope until the owner explicitly expands it. Agents can read project context and, if enabled, work on drafts. Open a session menu to save progress or opt into documentation when archiving a session. The original device uses its configured Codex model to summarize visible, redacted messages. Select the destination library and confirm the folder path before saving. The picker shows all libraries authorized by the key. Saving requires read, create and edit access. The session menu shows status, retry and private document links. See the [Chinese setup and troubleshooting guide](../design/shared-mcp-knowledge.md).
 
 ## Enable management on a trusted Runner
 

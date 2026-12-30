@@ -14,7 +14,7 @@
 
 共享服务由默认命名空间的管理员配置。设备仅启用经授权的工具，独立于设备插件管理开关。新会话启动时查询 `/cli/shared-mcp`，通过内置 `hapi shared-mcp <name>` 代理转发发现和调用请求。密钥加密保存在数据库，主密钥为 Hub 数据目录下的 `shared-mcp.key`。备份时另行安全保管主密钥。
 
-设置使用 `/api/shared-mcp`，单会话的整理与查询使用 `/api/sessions/:id/knowledge`。原归档请求可选传入 `knowledge.project`，归档成功后独立排队。数据表由 Hub 启动时建立。整理使用会话所属 Runner 的隔离 Codex RPC，不依赖小秘书的规划设备设置。
+设置使用 `/api/shared-mcp`，单会话的整理与查询使用 `/api/sessions/:id/knowledge`。归档请求可选传入 `knowledge`，其中 `book` 为授权库 ID，`project` 为库内项目目录，`revision` 为连接版本。整理任务会固定目标库并复核授权。设备的读取范围与用户选择的归档位置分别保存。数据表由 Hub 启动时建立。整理使用会话所属 Runner 的隔离 Codex RPC，不依赖小秘书的规划设备设置。
 
 在仓库根目录执行 `bun run test:hub ./src/sharedMcp` 运行模拟测试。将 `HAPI_TEST_XMQ_CHECKOUT` 设为已安装依赖的小麻雀源码目录可同时运行跨仓库测试。测试使用临时实例、临时授权、模拟模型回复和真实 CLI，无需正式 Key。
 

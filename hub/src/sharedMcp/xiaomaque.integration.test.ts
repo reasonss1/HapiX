@@ -14,12 +14,15 @@ import type { Session, SyncEngine } from '../sync/syncEngine'
 import { Registry } from './registry'
 import { McpVault } from './vault'
 import { connectWith } from './transport'
-import { requiredTools } from './library'
+import { libraryCall, requiredTools } from './library'
 import { KnowledgeArchive } from './archive'
 
 // Opt-in interop check with an adjacent source checkout. All data, keys and listeners are ephemeral.
 const checkout = process.env.HAPI_TEST_XMQ_CHECKOUT
-test.skipIf(!checkout)('device CLI → Hub → private Xiaomaque instance → archive and retrieve', async () => {
+test.skipIf(!checkout)('device CLI → Hub → private Xiaomaque instance → archive and retrieve', () => runLibraryTest(false), 45000)
+test.skipIf(!checkout)('selects a different authorized book without modifying the first one', () => runLibraryTest(true), 45000)
+
+async function runLibraryTest(multiple: boolean) {
     const root = await mkdtemp(join(tmpdir(), 'shared-mcp-'))
     const repo = resolve(import.meta.dir, '../../..')
     const store = new Store(':memory:')
@@ -69,17 +72,6 @@ test.skipIf(!checkout)('device CLI → Hub → private Xiaomaque instance → ar
             args: [join(repo, 'cli/src/index.ts'), 'shared-mcp', 'xiaomaque'], cwd: root,
             env: { PATH: process.env.PATH!, HOME: root, HAPI_HOME: root, CLI_API_TOKEN: cliApiToken,
                 HAPI_API_URL: 'http://127.0.0.1:' + hub.port }, stderr: 'pipe' }))
-        const catalog = await client.listTools()
-        expect(catalog.tools.map(t => t.name)).toContain('create_draft')
-        expect(catalog.tools.map(t => t.name)).not.toContain('library_update_doc')
-        const created = (await client.callTool({ name: 'create_draft', arguments: {
-            project: 'Example', title: '草稿', markdown: '初稿'
-        } })).structuredContent as Record<string, unknown>
-        expect(created.title).toBe('草稿')
-        const updated = await client.callTool({ name: 'edit_draft', arguments: {
-            doc_id: created.doc_id, version: created.version, old_text: '初稿', markdown: '修改稿'
-        } })
-        expect(updated.isError).not.toBe(true)
         const session = store.sessions.getOrCreateSession('trial', { machineId: 'source', path: '/repo', host: 'test', knowledgeProject: project }, null, 'default') as unknown as Session
         store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'HTTP 401' } })
         let summary = '通过中台共享 MCP'
@@ -91,32 +83,79 @@ test.skipIf(!checkout)('device CLI → Hub → private Xiaomaque instance → ar
             ] }) })
         } as unknown as SyncEngine
         const service = new KnowledgeArchive(store, registry, () => engine)
-        const ticket = service.enqueue(session, 'Example')
-        for (let i = 0; i < 150 && service.status(session).latest?.state === 'writing'; i++) await Bun.sleep(100)
-        expect(service.status(session).latest).toMatchObject({ state: 'done' })
-        expect(service.status(session).latest?.links).toHaveLength(2)
-        expect(service.enqueue(session, 'Example').id).toBe(ticket.id)
+        const ticket = await service.enqueue(session, 'Example')
+        for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+        expect((await service.status(session)).latest).toMatchObject({ state: 'done' })
+        expect((await service.status(session)).latest?.links).toHaveLength(2)
+        expect((await service.enqueue(session, 'Example')).id).toBe(ticket.id)
         const context = await client.callTool({ name: 'project_context', arguments: {} })
         expect(context.structuredContent).toMatchObject({ found: true, title: '项目共识' })
-        const result = await client.callTool({ name: 'library_search', arguments: { query: 'HTTP 401' } })
-        expect(result.structuredContent).toMatchObject({ items: [{ title: '连接报错' }] })
-        const [item] = (result.structuredContent as { items: Record<string, unknown>[] }).items
-        const blocked = await client.callTool({ name: 'edit_draft', arguments: {
-            doc_id: item.doc_id, version: item.version, old_text: '检查授权', markdown: '覆盖'
-        } })
-        expect(blocked.isError).toBe(true)
-        expect(JSON.stringify([catalog, result, created, registry.list('default')]).includes(key)).toBe(false)
-        store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: '保留历史记录' } })
-        summary = '追加记录保留历史'
-        service.enqueue(session, 'Example')
-        for (let i = 0; i < 150 && service.status(session).latest?.state === 'writing'; i++) await Bun.sleep(100)
-        expect(service.status(session).latest?.state).toBe('done')
-        const extended = await client.callTool({ name: 'project_context', arguments: {} })
         const overview = z.object({ text: z.string(), doc_id: z.number() })
-        const current = overview.parse(extended.structuredContent)
-        expect(current.text).toContain('通过中台共享 MCP')
-        expect(current.text).toContain('追加记录保留历史')
-        expect(current.doc_id).toBe(overview.parse(context.structuredContent).doc_id)
+        if (!multiple) {
+            const catalog = await client.listTools()
+            expect(catalog.tools.map(t => t.name)).toContain('create_draft')
+            expect(catalog.tools.map(t => t.name)).not.toContain('library_update_doc')
+            const created = (await client.callTool({ name: 'create_draft', arguments: {
+                project: 'Example', title: '草稿', markdown: '初稿'
+            } })).structuredContent as Record<string, unknown>
+            expect(created.title).toBe('草稿')
+            const updated = await client.callTool({ name: 'edit_draft', arguments: {
+                doc_id: created.doc_id, version: created.version, old_text: '初稿', markdown: '修改稿'
+            } })
+            expect(updated.isError).not.toBe(true)
+            const result = await client.callTool({ name: 'library_search', arguments: { query: 'HTTP 401' } })
+            expect(result.structuredContent).toMatchObject({ items: [{ title: '连接报错' }] })
+            const [item] = (result.structuredContent as { items: Record<string, unknown>[] }).items
+            const blocked = await client.callTool({ name: 'edit_draft', arguments: {
+                doc_id: item.doc_id, version: item.version, old_text: '检查授权', markdown: '覆盖'
+            } })
+            expect(blocked.isError).toBe(true)
+            expect(JSON.stringify([catalog, result, created, registry.list('default')]).includes(key)).toBe(false)
+            store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: '保留历史记录' } })
+            summary = '追加记录保留历史'
+            await service.enqueue(session, 'Example')
+            for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+            expect((await service.status(session)).latest?.state).toBe('done')
+            const extended = await client.callTool({ name: 'project_context', arguments: {} })
+            const current = overview.parse(extended.structuredContent)
+            expect(current.text).toContain('通过中台共享 MCP')
+            expect(current.text).toContain('追加记录保留历史')
+            expect(current.doc_id).toBe(overview.parse(context.structuredContent).doc_id)
+            service.stop()
+            return
+        }
+        const current = overview.parse(context.structuredContent)
+        // A former one-book selection was an access limit, not a user's choice of destination.
+        const first = probe.books[0].book_id
+        const previous = registry.current('default', 'xiaomaque')!
+        const second = await registry.use('default', 'xiaomaque', async remote =>
+            z.object({ book_id: z.string() }).parse(await libraryCall(remote, 'library_create_book', { name: 'Second' })))
+        const books = async () => z.object({ books: z.array(z.object({ book_id: z.string() })) }).parse(
+            (await client.callTool({ name: 'library_list_books', arguments: {} })).structuredContent).books
+        expect(await books()).toHaveLength(1)
+        expect((await service.status(session, true)).books).toHaveLength(2)
+        await registry.save('default', input, requiredTools, undefined, previous.revision, { allBooks: true })
+        expect(await books()).toHaveLength(2)
+        const options = await service.status(session)
+        expect(options.book).toBe(first)
+        expect(options.latest?.book).toBe(first)
+        await expect(service.enqueue(session, 'Example')).rejects.toThrow('book_required')
+        await expect(service.enqueue(session, 'Example', undefined, 'unknown')).rejects.toThrow('book_required')
+        await expect(service.enqueue(session, 'Example', undefined, first, previous.revision)).rejects.toThrow('changed')
+        const other = await service.enqueue(session, 'Example', undefined, second.book_id, options.revision)
+        expect(other.book).toBe(second.book_id)
+        for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+        expect((await service.status(session)).latest).toMatchObject({ state: 'done' })
+        expect((await service.status(session)).book).toBe(second.book_id)
+        const both = await client.callTool({ name: 'library_search', arguments: { query: 'HTTP 401' } })
+        const docs = z.object({ items: z.array(z.object({ book_id: z.string() })) })
+        expect(docs.parse(both.structuredContent).items.map(d => d.book_id)).toEqual([first, second.book_id])
+        const one = await client.callTool({ name: 'library_search', arguments: { query: 'HTTP 401', book_id: first } })
+        expect(docs.parse(one.structuredContent).items.map(d => d.book_id)).toEqual([first])
+        const selected = await client.callTool({ name: 'project_context', arguments: {} })
+        expect(selected.structuredContent).toMatchObject({ found: true, book_id: second.book_id })
+        const original = await client.callTool({ name: 'project_context', arguments: { project: 'Example', book_id: first } })
+        expect(overview.parse(original.structuredContent)).toEqual(current)
         service.stop()
     } finally {
         await client.close()
@@ -126,4 +165,4 @@ test.skipIf(!checkout)('device CLI → Hub → private Xiaomaque instance → ar
         store.close()
         await rm(root, { recursive: true, force: true })
     }
-}, 45000)
+}

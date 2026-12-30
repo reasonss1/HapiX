@@ -35,9 +35,9 @@ it('writes a standalone note and links to the private original without stopping 
     show(<KnowledgeDialog api={api} sessionId="1" onClose={() => {}}/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Generate and save' }))
     expect(await screen.findByRole('link', { name: /See note/ })).toHaveAttribute('href', 'https://example.org/library/#doc=1')
-    expect(save).toHaveBeenCalledWith('1', 'Alpha', undefined)
+    expect(save).toHaveBeenCalledWith('1', 'Alpha', undefined, undefined, undefined)
 })
-it('tests the key, selects the engineering book, and disables the original only after saving', async () => {
+it('tests the key, displays accessible books, and disables the original only after saving', async () => {
     const order: string[] = []
     const api = {
         sharedConnections: async () => [],
@@ -84,4 +84,50 @@ it('keeps migration warnings visible after clearing the form and leaves the shar
     expect(await screen.findByText(/Check the device to disable/)).toBeInTheDocument()
     expect(screen.getByText('Configure and test')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('demo-key')).toBeNull()
+})
+
+const destinations = {
+    available: true, project: 'Alpha', projects: [], revision: 'grant',
+    books: [{ name: 'First', book_id: 'a' }, { name: 'Second', book_id: 'b' }]
+}
+it('requires a destination, shows the complete path and sends the selected library with the project', async () => {
+    const save = vi.fn(async () => {})
+    const api = { saveKnowledge: save, knowledgeStatus: async () => destinations } as unknown as ApiClient
+    show(<KnowledgeDialog api={api} sessionId="1" onClose={() => {}}/>)
+    const target = await screen.findByLabelText('Destination library')
+    const submit = screen.getByRole('button', { name: 'Generate and save' })
+    expect(submit).toBeDisabled()
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.change(screen.getByDisplayValue('Alpha'), { target: { value: 'Project history' } })
+    expect(screen.getByText('Second → Project history')).toBeInTheDocument()
+    fireEvent.click(submit)
+    await waitFor(() => expect(save).toHaveBeenCalledWith('1', 'Project history', undefined, 'b', 'grant'))
+})
+it('permits overriding the archive library from the close-session dialog', async () => {
+    const api = { knowledgeStatus: async () => ({ ...destinations, book: 'a' }) } as unknown as ApiClient
+    const confirm = vi.fn(async () => {})
+    show(<ArchiveSessionDialog api={api} sessionId="1" isOpen isPending={false} onClose={() => {}} sessionName="Work" onConfirm={confirm}/>)
+    const target = await screen.findByLabelText('Destination library')
+    expect(target).toHaveValue('a')
+    fireEvent.change(target, { target: { value: 'b' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(false, 'Alpha', 'b', 'grant'))
+})
+it('connects a read-only multi-library Key without selecting any book', async () => {
+    const save = vi.fn(async () => [])
+    const api = {
+        sharedConnections: async () => [], saveConnection: save,
+        testConnection: async () => ({ books: destinations.books, tools: [{ name: 'library_search', read: true }] })
+    } as unknown as ApiClient
+    show(<SharedMcpSettings api={api} clear={() => {}} migration={{
+        url: 'https://example.org/library/mcp', agent: 'codex', machineId: 'device', newEntry: true
+    }}/>)
+    fireEvent.change(screen.getByLabelText('MCP Key'), { target: { value: 'demo-key' } })
+    fireEvent.click(screen.getByText('Test connection'))
+    expect(await screen.findByText('First')).toBeVisible()
+    expect(screen.getByText('Second')).toBeVisible()
+    expect(screen.queryByLabelText('Default archive library (optional)')).toBeNull()
+    fireEvent.click(screen.getByText('Save and share'))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(),
+        { allBooks: true, followTools: true, book: undefined, tools: ['library_search'] }, undefined))
 })

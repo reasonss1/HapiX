@@ -1129,12 +1129,16 @@ export function createSessionsRoutes(
         return c.json({ success: true as const })
     })
 
-    app.get('/sessions/:id/knowledge', c => {
+    app.get('/sessions/:id/knowledge', async c => {
         const engine = requireSyncEngine(c, getSyncEngine)
         if (engine instanceof Response) return engine
         const access = requireSessionFromParam(c, engine)
         if (access instanceof Response) return access
-        return c.json(options.knowledge?.status(access.session) ?? { available: false, projects: [] })
+        try {
+            return c.json(await options.knowledge?.status(access.session) ?? { available: false, projects: [] })
+        } catch {
+            return c.json({ code: 'knowledge_unavailable' }, 503)
+        }
     })
 
     app.post('/sessions/:id/knowledge', bodyLimit({ maxSize: 4096 }), async c => {
@@ -1145,7 +1149,8 @@ export function createSessionsRoutes(
         const parsed = KnowledgeRequest.safeParse(await c.req.json().catch(() => null))
         if (!parsed.success || !options.knowledge) return c.json({ code: 'invalid' }, 400)
         try {
-            return c.json(options.knowledge.enqueue(access.session, parsed.data.project, parsed.data.retryId))
+            const { project, retryId, book, revision } = parsed.data
+            return c.json(await options.knowledge.enqueue(access.session, project, retryId, book, revision))
         } catch {
             return c.json({ code: 'knowledge_unavailable' }, 409)
         }
@@ -1171,12 +1176,13 @@ export function createSessionsRoutes(
         const body = await c.req.json().catch(() => null)
         const requested = body?.knowledge === undefined ? null : KnowledgeRequest.safeParse(body.knowledge)
         if (requested && !requested.success) return c.json({ code: 'invalid_project' }, 400)
-        const complete = (alreadyArchived = false) => {
+        const complete = async (alreadyArchived = false) => {
             const result = { ok: true, ...(alreadyArchived ? { alreadyArchived: true } : {}) }
             if (!requested?.success) return c.json(result)
             // Archive success and document delivery have independent lifecycles.
             try {
-                const receipt = options.knowledge?.enqueue(sessionResult.session, requested.data.project)
+                const { project, book, revision } = requested.data
+                const receipt = await options.knowledge?.enqueue(sessionResult.session, project, undefined, book, revision)
                 if (receipt) return c.json({ ...result, knowledge: receipt })
             } catch { /* the original session is still archived */ }
             return c.json({ ...result, knowledgeError: true })

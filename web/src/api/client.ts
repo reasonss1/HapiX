@@ -1,4 +1,4 @@
-import type { SharedConnection, ConnectionInput, McpProbe, KnowledgeStatus, KnowledgeReceipt } from '@hapi/protocol'
+import type { SharedConnection, SharedSelection, ConnectionInput, McpProbe, KnowledgeStatus, KnowledgeReceipt } from '@hapi/protocol'
 import { HubClock } from '@/lib/hubClock'
 import type { AttachedJob } from '@hapi/protocol'
 import type { BranchConversationRequest, BranchConversationResponse } from '@hapi/protocol/apiTypes'
@@ -112,6 +112,8 @@ export type ProviderCredentialSource = 'env' | 'settings' | 'none'
 
 export type SessionArchiveOptions = {
     project: string
+    book?: string
+    revision?: string
     onReceipt: (receipt?: KnowledgeReceipt) => void
 }
 export type RunnerEnrollment = { code: string; expiresAt: number }
@@ -1005,16 +1007,16 @@ export class ApiClient {
         return this.request<KnowledgeStatus>('/api/sessions/' + encodeURIComponent(sessionId) + '/knowledge')
     }
 
-    saveKnowledge(sessionId: string, project: string, retryId?: string) {
+    saveKnowledge(sessionId: string, project: string, retryId?: string, book?: string, revision?: string) {
         return this.request<KnowledgeReceipt>('/api/sessions/' + encodeURIComponent(sessionId) + '/knowledge', {
-            method: 'POST', body: JSON.stringify({ project, retryId })
+            method: 'POST', body: JSON.stringify({ project, retryId, book, revision })
         })
     }
 
     async archiveSession(sessionId: string, options?: SessionArchiveOptions): Promise<void> {
         const result = await this.request<{ knowledge?: KnowledgeReceipt }>(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, {
             method: 'POST',
-            body: JSON.stringify(options ? { knowledge: { project: options.project } } : {})
+            body: JSON.stringify(options ? { knowledge: { project: options.project, book: options.book, revision: options.revision } } : {})
         })
         options?.onReceipt(result.knowledge)
     }
@@ -1251,9 +1253,9 @@ export class ApiClient {
         return this.request<McpProbe>('/api/shared-mcp/create-book', { method: 'POST', body: JSON.stringify(config) })
     }
 
-    saveConnection(config: ConnectionInput, tools: string[], book?: string, revision?: string) {
+    saveConnection(config: ConnectionInput, selection: SharedSelection, revision?: string) {
         return this.request<SharedConnection[]>('/api/shared-mcp', {
-            method: 'POST', body: JSON.stringify({ config, selection: { tools, book }, revision })
+            method: 'POST', body: JSON.stringify({ config, selection, revision })
         })
     }
 

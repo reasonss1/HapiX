@@ -18,8 +18,12 @@ export const McpConnection = z.strictObject({
     && (v.name !== 'xiaomaque' || v.auth === 'bearer'))
 export const McpSelection = z.strictObject({
     tools: z.array(z.string().min(1).max(128)).max(256),
-    book: z.string().max(128).optional()
+    // For new connections book only suggests a destination for explicit writes.
+    book: z.string().min(1).max(128).optional(),
+    allBooks: z.boolean().optional(),
+    followTools: z.boolean().optional()
 })
+export type SharedSelection = z.infer<typeof McpSelection>
 export type ConnectionInput = z.infer<typeof McpConnection>
 export type SharedConnection = Omit<ConnectionInput, 'key'> & z.infer<typeof McpSelection> & {
     enabled: boolean
@@ -32,10 +36,11 @@ export type McpProbe = {
     books: { book_id: string; name: string }[]
     fullText?: boolean
 }
-export const KnowledgeRequest = z.strictObject({ project: ProjectName, retryId: z.string().uuid().optional() })
+export const KnowledgeRequest = z.strictObject({ project: ProjectName, book: McpSelection.shape.book, revision: z.string().uuid().optional(), retryId: z.string().uuid().optional() })
 export type KnowledgeLink = { title: string; url: string }
 export type KnowledgeReceipt = {
     id: string
+    book?: string
     state: 'pending' | 'offline' | 'writing' | 'done' | 'failed'
     links: KnowledgeLink[]
     project: string
@@ -43,6 +48,10 @@ export type KnowledgeReceipt = {
 }
 export type KnowledgeStatus = {
     available: boolean
+    readOnly?: boolean
+    books?: McpProbe['books']
+    book?: string
+    revision?: string
     project?: string
     projects: string[]
     latest?: KnowledgeReceipt

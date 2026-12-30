@@ -28,6 +28,10 @@ export function SharedMcpSettings({ api, migration, clear }: { api: ApiClient; m
     const [tested, setTested] = useState<McpProbe>()
     const [tools, setTools] = useState<string[]>([])
     const [book, setBook] = useState('')
+    const [allBooks, setAllBooks] = useState(true)
+    const [followTools, setFollowTools] = useState(true)
+    const writable = ['library_get_doc', 'library_create_doc', 'library_update_doc']
+        .every(name => tested?.tools.some(t => t.name === name))
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
     const [remove, setRemove] = useState('')
@@ -88,12 +92,16 @@ export function SharedMcpSettings({ api, migration, clear }: { api: ApiClient; m
             const result = createBook ? await api.createEngineeringBook(parsed.data) : await api.testConnection(parsed.data)
             setTested(result)
             const available = result.tools.filter(tool => !library || !['library_create_book', 'library_organize_doc'].includes(tool.name))
-            setTools(available.filter(tool => edit ? edit.tools.includes(tool.name) : library || tool.read).map(t => t.name))
-            const book = result.books.find(b => createBook ? b.name === '工程知识库' : b.book_id === edit?.book)
-            setBook(book?.book_id ?? (result.books.length === 1 ? result.books[0].book_id : ''))
+            const follow = library && (!edit || !!edit.followTools)
+            setFollowTools(follow)
+            setAllBooks(library && (!edit || !!edit.allBooks))
+            setTools(available.filter(tool => follow || (edit ? edit.tools.includes(tool.name) : tool.read)).map(t => t.name))
+            const selected = result.books.find(b => createBook ? b.name === '工程知识库' : b.book_id === edit?.book)
+            setBook(selected?.book_id ?? '')
             return
         }
-        const rows = await api.saveConnection(parsed.data, tools, book || undefined, edit?.revision)
+        const rows = await api.saveConnection(parsed.data, library
+            ? { tools, allBooks, followTools, book: book || undefined } : { tools }, edit?.revision)
         setKey('')
         setMessage(t('shared.saved'))
         if (migration && !migration.newEntry) {
@@ -120,7 +128,7 @@ export function SharedMcpSettings({ api, migration, clear }: { api: ApiClient; m
             {list.data?.map(row => <div key={row.name} className="flex flex-wrap items-center justify-between gap-2 p-3">
                 <div className="min-w-0">
                     <div className="break-all font-medium">{row.name === preset ? '小麻雀' : row.name} · {t(row.enabled ? 'shared.enabled' : 'settings.plugins.disabled')}</div>
-                    <div className={info}>{row.bookName ? row.bookName + ' · ' : ''}{row.hasKey ? t('shared.hasKey') : t('shared.none')}</div>
+                    <div className={info}>{row.allBooks ? t('shared.allBooks') + ' · ' : row.bookName ? row.bookName + ' · ' : ''}{row.hasKey ? t('shared.hasKey') : t('shared.none')}</div>
                 </div>
                 <fieldset disabled={busy || open} className="flex flex-wrap gap-2">
                     <button className={button} onClick={() => begin(row)}>{t('shared.edit')}</button>
@@ -158,27 +166,55 @@ export function SharedMcpSettings({ api, migration, clear }: { api: ApiClient; m
                     {library ? <p className={info}>{t('shared.help')}</p> : null}
                     {migration && !migration.newEntry ? <p className={info}>{t('shared.migrationHelp')}</p> : null}
                     {tested ? <div className="space-y-2">
-                        {library ? <label>{t('shared.book')}<select required className={field} value={book} onChange={e => setBook(e.target.value)}>
-                            <option value="">{t('shared.choose')}</option>
-                            {tested.books.map(b => <option key={b.book_id} value={b.book_id}>{b.name}</option>)}
-                        </select></label> : null}
-                        {library && tested.tools.some(tool => tool.name === 'library_create_book') && !tested.books.some(b => b.name === '工程知识库')
-                            ? <button className={button} type="button" onClick={() => void run(() => submit(true))}>{t('shared.createBook')}</button>
-                            : library && !tested.books.length ? <p role="alert">{t('shared.permissions')}</p> : null}
-                        {library && !tested.fullText ? <p className={info}>{t('shared.searchLimited')}</p> : null}
-                        <div className="font-medium">{t('shared.tools')}</div>
-                        <div className="max-h-56 space-y-1 overflow-auto">
-                            {tested.tools.filter(tool => !library || !['library_create_book', 'library_organize_doc'].includes(tool.name)).map(tool =>
-                                <label key={tool.name} className="flex items-center gap-2 break-all py-1">
-                                    <input type="checkbox" checked={tools.includes(tool.name)} onChange={e =>
-                                        setTools(e.target.checked ? [...tools, tool.name] : tools.filter(n => n !== tool.name))}/>
-                                    {library && tool.name === 'library_create_doc' ? t('shared.newDraft')
-                                        : library && tool.name === 'library_update_doc' ? t('shared.editDraft') : tool.name}
-                                </label>)}
-                        </div>
+                        {library ? <>
+                            <p className="font-medium">{t('shared.authorizedBooks')} ({tested.books.length})</p>
+                            <ul className="flex max-h-36 flex-wrap gap-1.5 overflow-auto">
+                                {tested.books.map(b => <li key={b.book_id}
+                                    className="break-all rounded-md bg-[var(--app-subtle-bg)] px-2 py-1">{b.name}</li>)}
+                            </ul>
+                            {edit && !edit.allBooks ? <label className="flex items-start gap-2">
+                                <input type="checkbox" checked={allBooks} onChange={e => {
+                                    setAllBooks(e.target.checked)
+                                    setBook(e.target.checked ? '' : tested.books.find(b => b.book_id === edit.book)?.book_id ?? '')
+                                }}/>
+                                {t('shared.expand', { name: edit.bookName ?? '' })}
+                            </label> : <p className={info}>{t('shared.allBooks')}</p>}
+                            {!tested.books.length ? <p className={info}>{t('shared.noBooks')}</p> : null}
+                            {!writable ? <p className={info}>{t('shared.readOnly')}</p> : null}
+                            {!tested.fullText ? <p className={info}>{t('shared.searchLimited')}</p> : null}
+                        </> : null}
+                        <details open={!library}>
+                            <summary className="cursor-pointer py-1 font-medium">{t(library ? 'shared.advanced' : 'shared.tools')}</summary>
+                            {library && writable && allBooks ? <label className="block py-2">{t('shared.book')}
+                                <select className={field} value={book} onChange={e => setBook(e.target.value)}>
+                                    <option value="">{t('shared.choose')}</option>
+                                    {tested.books.map(b => <option key={b.book_id} value={b.book_id}>{b.name}</option>)}
+                                </select>
+                            </label> : null}
+                            {library && allBooks && tested.tools.some(tool => tool.name === 'library_create_book')
+                                && !tested.books.some(b => b.name === '工程知识库')
+                                ? <button className={button} type="button" onClick={() => void run(() => submit(true))}>{t('shared.createBook')}</button> : null}
+                            {library ? <label className="flex items-center gap-2 py-2">
+                                <input type="checkbox" checked={followTools} onChange={e => {
+                                    setFollowTools(e.target.checked)
+                                    if (e.target.checked) setTools(tested.tools.filter(tool =>
+                                        !['library_create_book', 'library_organize_doc'].includes(tool.name)).map(t => t.name))
+                                }}/>
+                                {t('shared.followTools')}
+                            </label> : null}
+                            <fieldset disabled={library && followTools} className="max-h-56 space-y-1 overflow-auto">
+                                {tested.tools.filter(tool => !library || !['library_create_book', 'library_organize_doc'].includes(tool.name)).map(tool =>
+                                    <label key={tool.name} className="flex items-center gap-2 break-all py-1">
+                                        <input type="checkbox" checked={tools.includes(tool.name)} onChange={e =>
+                                            setTools(e.target.checked ? [...tools, tool.name] : tools.filter(n => n !== tool.name))}/>
+                                        {library && tool.name === 'library_create_doc' ? t('shared.newDraft')
+                                            : library && tool.name === 'library_update_doc' ? t('shared.editDraft') : tool.name}
+                                    </label>)}
+                            </fieldset>
+                        </details>
                     </div> : null}
                     <div className="flex gap-2">
-                        <button className={primary} disabled={!!tested && (!tools.length || (library && !book))}>{t(busy ? 'loading' : tested ? 'shared.save' : 'shared.test')}</button>
+                        <button className={primary} disabled={!!tested && (!tools.length || (library && !allBooks && !book))}>{t(busy ? 'loading' : tested ? 'shared.save' : 'shared.test')}</button>
                         <button type="button" className={button} onClick={finish}>{t('settings.plugins.cancel')}</button>
                     </div>
                 </fieldset>

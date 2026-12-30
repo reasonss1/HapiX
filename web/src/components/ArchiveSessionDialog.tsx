@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ProjectName } from '@hapi/protocol'
 import type { ApiClient, SessionArchiveOptions } from '@/api/client'
-import { KnowledgeProject, useKnowledge } from './KnowledgeDialog'
+import { KnowledgeProject, useDestination, useKnowledge } from './KnowledgeDialog'
 import { useQueryClient } from '@tanstack/react-query'
 import { sessionArchiveMutationKey } from '@/hooks/mutations/useSessionActions'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -14,7 +14,7 @@ type ArchiveSessionDialogProps = {
     sessionName: string
     api?: ApiClient | null
     sessionId?: string
-    onConfirm: (retry?: boolean, project?: string) => Promise<void>
+    onConfirm: (retry?: boolean, project?: string, book?: string, revision?: string) => Promise<void>
     isPending: boolean
 }
 
@@ -27,13 +27,13 @@ export function useBackgroundArchive(
     const { t } = useTranslation()
     const addToast = useAddToast()
     const client = useQueryClient()
-    const run = async (retry = false, project?: string) => {
+    const run = async (retry = false, project?: string, book?: string, revision?: string) => {
         if (client.isMutating({ mutationKey: sessionArchiveMutationKey(sessionId), exact: true })) return
         const target = { sessionId, url: `/sessions/${sessionId}` }
         try {
             let title = 'session.archived.title'
             await archiveSession(retry, project ? {
-                project,
+                project, book, revision,
                 onReceipt: receipt => {
                     title = !receipt || receipt.state === 'failed' ? 'shared.partial'
                         : receipt.state === 'done' ? 'shared.recorded' : 'shared.queued'
@@ -47,7 +47,7 @@ export function useBackgroundArchive(
                 ...target,
                 title: t('dialog.archive.error'),
                 body: `${sessionName} — ${message}`,
-                action: { label: t('button.retry'), onClick: () => void run(true, project) }
+                action: { label: t('button.retry'), onClick: () => void run(true, project, book, revision) }
             })
         }
     }
@@ -60,7 +60,9 @@ export function ArchiveSessionDialog(props: ArchiveSessionDialogProps) {
     const [selected, setSelected] = useState<boolean>()
     const [choice, setChoice] = useState<string>()
     const project = choice ?? status.data?.project ?? ''
-    const include = status.data?.available && (selected ?? Boolean(project))
+    const destination = useDestination(status.data, project)
+    const hasDestination = status.data?.book || !status.data?.books
+    const include = status.data?.available && (selected ?? Boolean(status.data.project && hasDestination))
     return (
         <ConfirmDialog
             isOpen={props.isOpen}
@@ -71,20 +73,21 @@ export function ArchiveSessionDialog(props: ArchiveSessionDialogProps) {
             confirmingLabel={t('dialog.archive.confirming')}
             onConfirm={async () => {
                 props.onClose()
-                await props.onConfirm(false, include ? project.trim() : undefined)
+                if (include) await props.onConfirm(false, project.trim(), destination.book, status.data?.revision)
+                else await props.onConfirm(false, undefined)
             }}
             keepOpenAfterConfirm
             isPending={props.isPending}
             destructive
             centerTitle
-            isConfirmDisabled={status.isLoading || (include && !ProjectName.safeParse(project).success)}
+            isConfirmDisabled={status.isLoading || (include && (!destination.valid || !ProjectName.safeParse(project).success))}
         >
             {status.data?.available ? <div className="mt-4">
                 <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={!!include} onChange={e => setSelected(e.target.checked)}/>
                     {t('shared.also')}
                 </label>
-                {include ? <KnowledgeProject value={project} change={setChoice} status={status.data}/> : null}
+                {include ? <KnowledgeProject destination={destination} value={project} change={setChoice} status={status.data}/> : null}
             </div> : null}
         </ConfirmDialog>
     )

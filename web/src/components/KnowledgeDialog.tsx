@@ -19,17 +19,36 @@ export function useKnowledge(api: ApiClient | null | undefined, sessionId: strin
     })
 }
 
-export function KnowledgeProject({ status, value, change }: {
+export function useDestination(status: KnowledgeStatus | undefined, project: string) {
+    const [selection, select] = useState<string>()
+    const book = selection ?? (status?.books?.length === 1 || !status?.project || project === status.project
+        ? status?.book : undefined)
+    const valid = !status?.books || status.books.some(b => b.book_id === book)
+    return { book, select, valid }
+}
+
+export function KnowledgeProject({ status, value, change, destination }: {
     status: KnowledgeStatus; value: string; change: (next: string) => void
+    destination: ReturnType<typeof useDestination>
 }) {
     const id = useId()
     const { t } = useTranslation()
     return <div className="mt-3 space-y-2 text-sm">
+        {status.books ? <label className="block">{t('shared.destination')}
+            <select className="mt-1 block w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2"
+                value={destination.book ?? ''} onChange={e => destination.select(e.target.value)}>
+                <option value="">{t('shared.pickBook')}</option>
+                {status.books.map(b => <option key={b.book_id} value={b.book_id}>{b.name}</option>)}
+            </select>
+        </label> : null}
         <label className="block">{t('shared.project')}
             <input className="mt-1 block w-full rounded-lg border border-[var(--app-border)] bg-transparent px-3 py-2"
                 value={value} list={id} maxLength={90} placeholder={t('shared.projectHint')} onChange={e => change(e.target.value)}/>
         </label>
         <datalist id={id}>{status.projects.map(name => <option key={name} value={name}/>)}</datalist>
+        {destination.valid && destination.book && value.trim() ? <p className="break-all font-medium">
+            {status.books?.find(b => b.book_id === destination.book)?.name} → {value.trim()}
+        </p> : null}
         <p className="text-xs text-[var(--app-hint)]">{t('shared.process')}</p>
     </div>
 }
@@ -40,27 +59,36 @@ export function KnowledgeDialog({ api, sessionId, onClose }: { api: ApiClient; s
     const [project, setProject] = useState<string>()
     const status = query.data
     const name = project ?? status?.project ?? ''
+    const destination = useDestination(status, name)
     const save = useMutation({
-        mutationFn: (retryId?: string) => api.saveKnowledge(sessionId, name.trim(), retryId),
+        mutationFn: (retryId?: string) => api.saveKnowledge(sessionId, name.trim(), retryId, destination.book, status?.revision),
         onSuccess: () => { void query.refetch() }
     })
     const latest = status?.latest
     const working = latest && latest.state !== 'failed' && latest.state !== 'done'
-    const retry = latest?.state === 'failed' && latest.project === name && latest.error !== 'empty'
+    const retry = latest?.state === 'failed' && latest.project === name && latest.book === destination.book && latest.error !== 'empty'
+    const previous = status?.books?.find(b => b.book_id === latest?.book)?.name
+    const description = query.isLoading ? 'loading' : query.isError ? 'shared.failed'
+        : status?.available ? 'shared.keep' : status?.readOnly ? 'shared.readOnly'
+        : status?.books?.length === 0 ? 'shared.noBooks' : 'shared.setup'
     const label = !status?.available ? 'button.close' : retry ? 'button.retry' : 'shared.write'
     return <ConfirmDialog isOpen title={t('shared.archive')} onClose={onClose}
-        description={t(query.isLoading ? 'loading' : query.isError ? 'shared.failed' : status?.available ? 'shared.keep' : 'shared.setup')}
+        description={t(description)}
         confirmLabel={t(label)} confirmingLabel={t('loading')}
         isPending={save.isPending} keepOpenAfterConfirm
-        isConfirmDisabled={query.isLoading || Boolean(status?.available && (working || !ProjectName.safeParse(name).success))}
+        isConfirmDisabled={query.isLoading || Boolean(status?.available && (working || !destination.valid || !ProjectName.safeParse(name).success))}
         onConfirm={async () => {
             if (!status?.available) return onClose()
             try { await save.mutateAsync(retry ? latest.id : undefined) }
-            catch { throw new Error(t('shared.failed')) }
+            catch {
+                void query.refetch()
+                throw new Error(t('shared.check'))
+            }
         }}>
-        {status?.available ? <KnowledgeProject value={name} change={setProject} status={status}/> : null}
-        {latest ? <div className="mt-3 space-y-2 text-sm" role="status">
-            <p className="font-medium">{latest.project} · {t(`shared.${latest.state}`)}</p>
+        {status?.available ? <KnowledgeProject destination={destination} value={name} change={setProject} status={status}/> : null}
+        {latest ? <div className="mt-3 space-y-2 break-words border-t border-[var(--app-border)] pt-3 text-sm" role="status">
+            <p className="text-xs text-[var(--app-hint)]">{t('shared.latest')} · {t(`shared.${latest.state}`)}</p>
+            <p className="font-medium">{previous && previous + ' → '}{latest.project}</p>
             {latest.error ? <p className="text-[var(--app-hint)]">{t(latest.error === 'conflict' ? 'shared.conflict'
                 : latest.error === 'upgrade' ? 'shared.upgrade' : latest.error === 'empty' ? 'shared.empty'
                 : latest.error.startsWith('model_') ? 'shared.model' : latest.error === 'rejected' ? 'shared.rejected'

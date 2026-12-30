@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { MACHINE_CAPABILITIES, ProjectName, type KnowledgeReceipt, type KnowledgeStatus, type SharedConnection } from '@hapi/protocol'
+import { MACHINE_CAPABILITIES, ProjectName, type KnowledgeReceipt, type KnowledgeStatus, type McpProbe, type SharedConnection } from '@hapi/protocol'
 import { isLiveStreamSnapshot } from '@hapi/protocol/messages'
 import { z } from 'zod'
 import type { Store } from '../store'
 import type { ArchiveJob } from '../store/knowledge'
 import type { Session, SyncEngine } from '../sync/syncEngine'
 import { extractTitleMessage } from '../sync/titleSuggestion'
-import { documentLink, findProjectDocs, libraryCall, libraryScope, readDocument, savedDoc, type Doc } from './library'
+import { bindingScope, documentLink, findProjectDocs, libraryCall, libraryScope, listBooks, readDocument, requiredTools, savedDoc, type Doc } from './library'
 import { BridgeError, type Remote } from './transport'
 import type { Registry } from './registry'
 
@@ -40,8 +40,8 @@ function identity(session: Session) {
     return meta?.knowledgeProject?.id ?? hash(JSON.stringify([meta?.machineId, path || session.id]))
 }
 
-function receipt({ id, state, links, error, project }: ArchiveJob): KnowledgeReceipt {
-    return { id, state, links, error, project }
+function receipt({ id, state, links, error, project, book }: ArchiveJob): KnowledgeReceipt {
+    return { id, state, links, error, project, book }
 }
 
 function prompt(project: string, text: string, docs: Doc[], consensus: string) {
@@ -83,19 +83,40 @@ export class KnowledgeArchive {
         clearInterval(this.timer)
     }
 
-    status(session: Session): KnowledgeStatus {
-        const config = this.registry.current(session.namespace, 'xiaomaque')
-        if (!config?.book) return { available: false, projects: [] }
-        const key = libraryScope(session.namespace, config)
-        const projects = this.store.knowledge.projects(key)
+    // Polling a receipt must not repeatedly initialize an upstream MCP session.
+    // This short cache is only for display. Submissions always recheck the grant.
+    private options?: { revision: string; until: number; books: McpProbe['books']; writable: boolean }
+
+    private async access(remote: Remote, config: SharedConnection) {
+        const tools = await remote.tools()
+        const writable = requiredTools.every(name => tools.some(tool => tool.name === name))
+        return { revision: config.revision, until: Date.now() + 15000, books: await listBooks(remote), writable }
+    }
+
+    async status(session: Session, refresh = false): Promise<KnowledgeStatus> {
+        const ns = session.namespace
+        const config = this.registry.current(ns, 'xiaomaque')
+        if (!config) return { available: false, projects: [] }
+        const cached = this.options
+        const access = !refresh && cached?.revision === config.revision && cached.until > Date.now()
+            ? cached : await this.registry.use(ns, 'xiaomaque', (remote, item) => this.access(remote, item))
+        if (access.revision !== config.revision) throw new BridgeError('changed')
+        this.options = access
+        const books = access.books
+        const projects = this.registry.bindings(ns, config, books)
         const binding = projects.find(p => p.identity === identity(session))
         const name = ProjectName.safeParse(session.metadata?.knowledgeProject?.name)
         const suggested = name.success && !projects.some(p => p.project === name.data) ? name.data : undefined
-        const latest = this.store.knowledge.jobs(session.namespace, session.id).find(job => job.scope === key)
+        const scopes = new Map(books.map(b => [libraryScope(ns, config, b.book_id), b.book_id]))
+        const latest = this.store.knowledge.jobs(ns, session.id).find(job => scopes.has(job.scope))
+        // A previous device access restriction is not an archive default.
+        const fallback = config.allBooks ? books.find(b => b.book_id === config.book)?.book_id : undefined
         return {
-            available: Boolean(session.metadata?.machineId), project: binding?.project ?? suggested,
-            projects: [...new Set(projects.map(p => p.project))],
-            latest: latest && receipt(latest)
+            available: Boolean(session.metadata?.machineId && books.length && access.writable),
+            revision: config.revision, books, readOnly: !access.writable,
+            book: binding?.book ?? fallback ?? (books.length === 1 ? books[0].book_id : undefined),
+            project: binding?.project ?? latest?.project ?? suggested, projects: [...new Set(projects.map(p => p.project))].sort(),
+            latest: latest && receipt({ ...latest, book: scopes.get(latest.scope) })
         }
     }
 
@@ -119,36 +140,42 @@ export class KnowledgeArchive {
         return lines.reverse().join('\n')
     }
 
-    enqueue(session: Session, project: string, retryId?: string) {
+    async enqueue(session: Session, project: string, retryId?: string, target?: string, revision?: string) {
+        const status = await this.status(session, true)
         const ns = session.namespace
         const config = this.registry.current(ns, 'xiaomaque')
         const device = session.metadata?.machineId
-        if (!device || !config?.book) throw new BridgeError('disabled')
-        const key = libraryScope(ns, config)
+        if (!device || !config || !status.available) throw new BridgeError('disabled')
+        if (config.revision !== status.revision || (revision && revision !== config.revision)) throw new BridgeError('changed')
+        // Older clients did not send a destination. Never guess after a grant change.
+        const book = target ?? (!config.allBooks && status.books?.length === 1 ? config.book : undefined)
+        if (!book || !status.books?.some(b => b.book_id === book)) throw new BridgeError('book_required')
+        const key = libraryScope(ns, config, book)
         const jobs = this.store.knowledge.jobs(ns, session.id).filter(j => j.scope === key)
+        const submit = (job: ArchiveJob) => {
+            if (job.error !== 'empty') this.store.knowledge.bind(bindingScope(ns, config, book), identity(session), project)
+            job.book = book
+            this.store.knowledge.submit(job)
+            if (job.state === 'pending') void this.tick()
+            return receipt(job)
+        }
         if (retryId) {
             const job = jobs.find(j => j.id === retryId)
             if (!job || job.device !== device || job.state !== 'failed' || job.project !== project) throw new BridgeError('changed')
             job.state = 'pending'
             job.error = undefined
-            this.store.knowledge.put(job)
-            void this.tick()
-            return receipt(job)
+            return submit(job)
         }
         const seq = this.store.messages.getMaxSeq(session.id)
         const epoch = this.store.messages.getMessageEpoch(session.id)
         const text = this.transcript(session.id, seq)
         const fingerprint = hash(JSON.stringify([device, project, epoch, text]))
         const existing = jobs.find(j => j.fingerprint === fingerprint)
-        if (existing) return receipt(existing)
-        this.store.knowledge.bind(key, identity(session), project)
-        const job: ArchiveJob = {
-            namespace: ns, session: session.id, device, project, scope: key, id: randomUUID(), seq, epoch,
+        if (existing) return submit(existing)
+        return submit({
+            namespace: ns, session: session.id, device, project, book, scope: key, id: randomUUID(), seq, epoch,
             fingerprint, links: [], state: text ? 'pending' : 'failed', error: text ? undefined : 'empty'
-        }
-        this.store.knowledge.put(job)
-        void this.tick()
-        return receipt(job)
+        })
     }
 
     private verify(job: ArchiveJob) {
@@ -156,7 +183,7 @@ export class KnowledgeArchive {
         const session = engine?.getSessionByNamespace(job.session, job.namespace)
         const config = this.registry.current(job.namespace, 'xiaomaque')
         if (this.stopped || !engine || session?.metadata?.machineId !== job.device || !config ||
-            libraryScope(job.namespace, config) !== job.scope || this.store.messages.getMessageEpoch(job.session) !== job.epoch) {
+            libraryScope(job.namespace, config, job.book) !== job.scope || this.store.messages.getMessageEpoch(job.session) !== job.epoch) {
             throw new BridgeError('changed')
         }
         return engine
@@ -196,14 +223,22 @@ export class KnowledgeArchive {
         } finally { this.running = false }
     }
 
+    private async destination(job: ArchiveJob, remote: Remote, config: SharedConnection) {
+        const book = job.book ?? config.book
+        const access = await this.access(remote, config)
+        if (!book || !access.writable || !access.books.some(b => b.book_id === book)) throw new BridgeError('permissions')
+        return book
+    }
+
     private async prepare(job: ArchiveJob): Promise<Prepared> {
         const text = this.transcript(job.session, job.seq)
         if (!text) throw new BridgeError('empty')
         if (hash(JSON.stringify([job.device, job.project, job.epoch, text])) !== job.fingerprint) throw new BridgeError('changed')
         const { docs, consensus, revision } = await this.registry.use(job.namespace, 'xiaomaque', async (remote, config) => {
-            const docs = await findProjectDocs(remote, config.book!, job.project)
+            const book = await this.destination(job, remote, config)
+            const docs = await findProjectDocs(remote, book, job.project)
             const old = docs.find(d => d.title === overview && d.folder === job.project)
-            const consensus = old ? (await readDocument(remote, config.book!, old.doc_id, old.version)).text : ''
+            const consensus = old ? (await readDocument(remote, book, old.doc_id, old.version)).text : ''
             return { docs, consensus, revision: config.revision }
         })
         // The existing isolated, text-only Codex RPC is addressed to this session's own Runner.
@@ -230,7 +265,8 @@ export class KnowledgeArchive {
 
     private async publish(job: ArchiveJob, { content, docs }: Prepared) {
         await this.registry.use(job.namespace, 'xiaomaque', async (remote, config) => {
-            const fresh = await findProjectDocs(remote, config.book!, job.project)
+            const book = await this.destination(job, remote, config)
+            const fresh = await findProjectDocs(remote, book, job.project)
             const entries = content.topics.map(t => ({
                 folders: [job.project, t.kind], title: t.title, body: '**摘要**　' + t.summary + '\n\n' + t.body
             }))
@@ -241,7 +277,7 @@ export class KnowledgeArchive {
                 const old = docs.find(match)
                 const current = fresh.find(match)
                 if (current && job.links.some(l => l.url === documentLink(config, current).url)) continue
-                const saved = await this.write(remote, config.book!, job, item, old, current)
+                const saved = await this.write(remote, book, job, item, old, current)
                 const link = documentLink(config, saved)
                 if (!job.links.some(l => l.url === link.url)) job.links.push(link)
                 this.store.knowledge.put(job)

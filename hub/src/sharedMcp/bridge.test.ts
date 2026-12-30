@@ -13,7 +13,7 @@ import type { Session, SyncEngine } from '../sync/syncEngine'
 import { Registry } from './registry'
 import { McpVault } from './vault'
 import { connect, connectWith, type Remote } from './transport'
-import { asResult, requiredTools } from './library'
+import { asResult, libraryScope, requiredTools } from './library'
 import { KnowledgeArchive } from './archive'
 
 let dir: string
@@ -132,9 +132,9 @@ it('preserves archive behavior unless explicitly selected and waits for the orig
     app.route('/api', createSessionsRoutes(() => engine, { knowledge: service }))
     const request = (body: unknown) => app.request('/api/sessions/' + session.id + '/archive', { method: 'POST', body: JSON.stringify(body) })
     expect(await (await request({})).json()).toEqual({ ok: true })
-    expect(service.status(session).latest).toBeUndefined()
+    expect((await service.status(session)).latest).toBeUndefined()
     expect((await request({ knowledge: { project: 'Alpha' } })).status).toBe(200)
-    expect(service.status(session).latest?.state).toBe('offline')
+    expect((await service.status(session)).latest?.state).toBe('offline')
     expect(requests).toHaveLength(0)
     service.stop()
     machine.active = true
@@ -144,8 +144,8 @@ it('preserves archive behavior unless explicitly selected and waits for the orig
     expect(requests[2]).toContain('symptom')
     expect(requests[2]).not.toContain('opaque-secret')
     expect(requests[2]).not.toContain('raw output')
-    expect(resume.status(session).latest?.state).toBe('done')
-    resume.enqueue(session, 'Alpha')
+    expect((await resume.status(session)).latest?.state).toBe('done')
+    await resume.enqueue(session, 'Alpha')
     expect(calls.filter(name => name === 'library_create_doc')).toHaveLength(1)
 })
 
@@ -155,14 +155,15 @@ it('stops on concurrent manual edits without issuing a write', async () => {
     let version = 0
     fake.call = async name => {
         calls.push(name)
+        if (name === 'library_list_books') return asResult({ books: [{ book_id: 'book', name: '工程' }] })
         if (name === 'library_search') return asResult({ items: [{ ...article, version: String(++version) }], next_after_id: null })
         return asResult({ ...article, version: String(version), text: '手工内容', next_offset: null })
     }
     const service = new KnowledgeArchive(store, registry, () => engine)
-    service.enqueue(session, 'Alpha')
+    await service.enqueue(session, 'Alpha')
     machine.active = true
     await service.tick()
-    expect(service.status(session).latest).toMatchObject({ state: 'failed', error: 'conflict' })
+    expect((await service.status(session)).latest).toMatchObject({ state: 'failed', error: 'conflict' })
     expect(calls).not.toContain('library_update_doc')
 })
 
@@ -197,11 +198,92 @@ it('forgets queued work when its source session is deleted', async () => {
     await registry.save('default', input, selection.tools, selection.book)
     const { session, machine, engine, requests } = fixture()
     const service = new KnowledgeArchive(store, registry, () => engine)
-    service.enqueue(session, 'Alpha')
+    await service.enqueue(session, 'Alpha')
     expect(store.knowledge.pending()).toHaveLength(1)
     expect(store.sessions.deleteSession(session.id, session.namespace)).toBe(true)
     machine.active = true
     await service.tick()
     expect(store.knowledge.pending()).toHaveLength(0)
     expect(requests).toHaveLength(0)
+})
+
+it('accepts read-only grants with no destination and follows the live Key grant', async () => {
+    const enabled = requiredTools.slice(0, 4)
+    fake.tools = async () => enabled.map(name => ({ name, inputSchema: { type: 'object' } }))
+    const granted = [{ book_id: 'first', name: 'First' }, { book_id: 'second', name: 'Second' }]
+    fake.call = async (name, args) => {
+        if (name === 'library_list_books') return asResult({ books: granted })
+        if (name === 'library_search') {
+            expect(args.book_id).toBeUndefined()
+            return asResult({ items: granted.map(b => ({ ...article, book_id: b.book_id })) })
+        }
+        throw new Error('unexpected call')
+    }
+    await registry.save('default', input, enabled, undefined, undefined, { followTools: true })
+    const { session, engine, requests } = fixture()
+    const service = new KnowledgeArchive(store, registry, () => engine)
+    expect(await service.status(session)).toMatchObject({ available: false, readOnly: true, books: granted })
+    await expect(service.enqueue(session, 'Alpha', undefined, 'first')).rejects.toThrow('disabled')
+    expect(requests.length).toBe(0)
+    const search = () => registry.call('default', 'xiaomaque', 'library_search', { query: 'Alpha' })
+    expect((await search()).structuredContent?.items).toHaveLength(2)
+    granted.shift()
+    expect((await search()).structuredContent?.items).toHaveLength(1)
+    await expect(registry.call('default', 'xiaomaque', 'create_draft', {})).rejects.toThrow('denied')
+    enabled.push('library_create_doc', 'library_update_doc')
+    expect((await service.status(session, true)).available).toBe(true)
+    expect((await registry.tools('default', 'xiaomaque')).tools.map(t => t.name)).toContain('create_draft')
+})
+
+it('restores the matching receipt and repository destination when reusing an earlier archive', async () => {
+    const books = [{ book_id: 'book', name: 'First' }, { book_id: 'target', name: 'Second' }]
+    const original = fake.call
+    fake.call = async (name, args) => {
+        if (name === 'library_list_books') return asResult({ books })
+        if (name === 'library_create_doc') return asResult({ ...article, book_id: args.book_id })
+        return original(name, args)
+    }
+    await registry.save('default', input, selection.tools)
+    const { session, engine, machine, requests } = fixture()
+    const service = new KnowledgeArchive(store, registry, () => engine)
+    const submit = (book: string) => service.enqueue(session, 'Alpha', undefined, book)
+    const first = await submit('book')
+    await submit('target')
+    machine.active = true
+    await service.tick()
+    expect((await service.status(session)).book).toBe('target')
+    const count = requests.length
+    expect(await submit('book')).toMatchObject({ id: first.id, state: 'done' })
+    expect(await service.status(session)).toMatchObject({ book: 'book', latest: { id: first.id, book: 'book', state: 'done' } })
+    expect(requests).toHaveLength(count)
+    expect(store.knowledge.jobs('default', session.id)).toHaveLength(2)
+})
+
+it('does not preselect a legacy forced location or redirect writes when the grant changes', async () => {
+    const books = [{ book_id: 'book', name: 'First' }, { book_id: 'target', name: 'Second' }]
+    const original = fake.call
+    fake.call = async (name, args) => name === 'library_list_books' ? asResult({ books }) : original(name, args)
+    await registry.save('default', input, selection.tools, 'book')
+    const { session, engine, requests, machine } = fixture()
+    const service = new KnowledgeArchive(store, registry, () => engine)
+    const config = registry.current('default', 'xiaomaque')!
+    store.knowledge.bind(libraryScope('default', config), 'a'.repeat(64), 'Alpha')
+    const options = await service.status(session)
+    expect(options.book).toBeUndefined()
+    expect(options.books).toHaveLength(2)
+    expect((await registry.call('default', 'xiaomaque', 'library_list_books', {})).structuredContent?.books).toHaveLength(1)
+    await expect(registry.call('default', 'xiaomaque', 'project_context', {
+        project: 'Alpha', book_id: 'target'
+    })).rejects.toThrow('denied')
+    expect(calls).not.toContain('library_search')
+    await expect(service.enqueue(session, 'Alpha')).rejects.toThrow('book_required')
+    await service.enqueue(session, 'Alpha', undefined, 'target')
+    books.pop()
+    machine.active = true
+    await service.tick()
+    expect(requests).toHaveLength(0)
+    expect(calls).not.toContain('library_create_doc')
+    await expect(service.enqueue(session, 'Alpha', undefined, 'target')).rejects.toThrow('book_required')
+    books[0] = { book_id: 'other', name: 'Other' }
+    await expect(service.enqueue(session, 'Alpha')).rejects.toThrow('book_required')
 })
