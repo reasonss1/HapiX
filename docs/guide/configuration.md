@@ -152,6 +152,21 @@ before.
 | `HAPI_TITLE_SUGGESTION_RATE_LIMIT` | `5` | Suggestions per session per window. |
 | `HAPI_TITLE_SUGGESTION_RATE_WINDOW_MS` | `600000` | Rate-limit window. |
 
+### Shared agent preferences
+
+Set `HAPI_AGENT_PREFERENCES` on the Hub to a short, non-sensitive preference
+for the default namespace. Restart the Hub to apply changes. Leave it unset
+or empty to disable it. No Runner upgrade is required.
+
+The Hub prefixes ordinary text requests from the web app, native apps and
+Telegram at delivery time, including queued requests and reconnects. This
+uses the user message channel. The Hub keeps the original message separate
+from these preferences. Agents and model providers receive the combined
+text and may record it in native history. This adds tokens on each request.
+Commands starting with `/`, `!` or `$`, automated notices, peer messages and
+input typed directly into a local terminal are excluded. Disabling the
+setting stops future additions. It does not erase existing agent context.
+
 ### Translating input to English
 
 When a translation provider is configured, the hub can translate each prompt

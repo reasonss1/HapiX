@@ -1363,6 +1363,58 @@ describe('MessageService.sendMessage deliveryMode', () => {
         return { io, cliEmitted }
     }
 
+    it('adds owner preferences once per CLI delivery and preserves the Hub row and Web events', async () => {
+        const store = makeStore()
+        const session = makeSession(store, 'preferences')
+        const { io, cliEmitted } = makeTrackingIo()
+        const publisher = makePublisher()
+        const service = new MessageService(store, io, publisher as unknown as EventPublisher,
+            undefined, undefined, undefined, 'Check first')
+        const payload = { text: 'draft', localId: 'local' }
+        await service.sendMessage(session.id, payload)
+        await service.sendMessage(session.id, payload)
+        service.replayImmediateQueuedMessages(session.id)
+        service.releaseDeliverableQueuedMessages(session.id)
+        const expected = { content: { text: '<hapix_preferences>\nCheck first\n</hapix_preferences>\n\ndraft' } }
+        expect(cliEmitted).toHaveLength(4)
+        for (const packet of cliEmitted) expect(packet).toMatchObject({ body: { message: { content: expected } } })
+        const page = service.getDeliverableMessagesAfter(session.id, { afterSeq: 0, limit: 10, now: Date.now() })
+        expect(page[0]?.content).toMatchObject(expected)
+        const original = { content: { text: 'draft' } }
+        expect(store.messages.getUninvokedLocalMessages(session.id)[0]?.content).toMatchObject(original)
+        expect(publisher.events[0]).toMatchObject({ message: { content: original } })
+        const off = new MessageService(store, io, publisher as unknown as EventPublisher)
+        off.replayImmediateQueuedMessages(session.id)
+        expect(cliEmitted.at(-1)).toMatchObject({ body: { message: { content: original } } })
+    })
+
+    it('keeps owner preferences out of other namespaces, commands and automated messages', async () => {
+        const store = makeStore()
+        const owner = makeSession(store, 'owner')
+        const tenant = store.sessions.getOrCreateSession('tenant', {}, null, 'other')
+        const { io, cliEmitted } = makeTrackingIo()
+        const service = new MessageService(store, io, makePublisher() as unknown as EventPublisher,
+            undefined, undefined, undefined, 'private')
+        await service.sendMessage(tenant.id, { text: 'test' })
+        for (const text of [' /clear', '!echo ok', '$skill task', '  ']) {
+            await service.sendMessage(owner.id, { text })
+        }
+        await service.sendMessage(owner.id, { text: 'test', sentFrom: 'hapi-system' })
+        for (const localId of ['ping-peer-1', 'hapi-job-wake:1', 'hapi-receipt:1']) {
+            await service.sendMessage(owner.id, { text: 'test', localId })
+        }
+        expect(cliEmitted).toHaveLength(9)
+        expect(JSON.stringify(cliEmitted)).not.toContain('private')
+        const scheduledAt = Date.now() + 60_000
+        await service.sendMessage(owner.id, { text: 'later', sentFrom: 'telegram-bot', scheduledAt })
+        expect(cliEmitted).toHaveLength(9)
+        service.releaseMatureScheduledMessages(scheduledAt)
+        expect(cliEmitted).toHaveLength(10)
+        expect(cliEmitted.at(-1)).toMatchObject({
+            body: { message: { content: { content: { text: '<hapix_preferences>\nprivate\n</hapix_preferences>\n\nlater' } } } }
+        })
+    })
+
     it('skips the OpenCode delivery-gate scan when heartbeat replay has no queued messages', () => {
         const store = makeStore()
         const session = makeSession(store, 'empty-heartbeat-replay')

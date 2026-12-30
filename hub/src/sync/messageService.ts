@@ -231,8 +231,33 @@ export class MessageService {
         private readonly onSessionActivity?: (sessionId: string, updatedAt: number) => void,
         private readonly inputTranslation?: InputTranslationService,
         /** Hub-wide `translateInputByDefault`, used when a session has no explicit choice. */
-        private readonly readTranslateInputDefault?: () => Promise<boolean>
+        private readonly readTranslateInputDefault?: () => Promise<boolean>,
+        private readonly ownerPreferences?: string
     ) {
+    }
+
+    /** Only decorate the copy sent to the agent. Old Runners also accept ordinary user text. */
+    private contentForCli(message: StoredMessageForDelivery, live = false): unknown {
+        const row = live ? message.content : contentForDeferredDelivery(message.content)
+        const { localId } = message
+        if (!this.ownerPreferences || !localId || message.invokedAt != null
+            || localId.startsWith(PEER_MESSAGE_LOCAL_ID_PREFIX) || localId.startsWith(JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX)
+            || isSessionReceiptMessageLocalId(localId)
+            || !isObject(row) || row.role !== 'user' || !isObject(row.meta)
+            || (row.meta.sentFrom !== 'webapp' && row.meta.sentFrom !== 'telegram-bot')
+            || row.meta.isTranscriptEcho || row.meta.isNativeQueuedMessage
+            || !isObject(row.content) || row.content.type !== 'text' || typeof row.content.text !== 'string') {
+            return row
+        }
+
+        const text = row.content.text
+        // Leave agent commands and leading skill selectors in their original position.
+        const prefix = `<hapix_preferences>\n${this.ownerPreferences}\n</hapix_preferences>\n\n`
+        if (!text.trim() || /^\s*[\/!$]/.test(text) || text.startsWith(prefix)
+            || !this.store.sessions.getSessionByNamespace(message.sessionId, 'default')) {
+            return row
+        }
+        return { ...row, content: { ...row.content, text: prefix + text } }
     }
 
     private forgetScheduledMatureNotified(localIds: Iterable<string>): void {
@@ -589,7 +614,7 @@ export class MessageService {
             id: message.id,
             seq: message.seq,
             localId: message.localId,
-            content: contentForDeferredDelivery(message.content),
+            content: this.contentForCli(message),
             createdAt: message.createdAt,
             invokedAt: message.invokedAt,
             scheduledAt: message.scheduledAt,
@@ -866,7 +891,7 @@ export class MessageService {
                     seq: message.seq,
                     createdAt: message.createdAt,
                     localId: message.localId,
-                    content: contentForDeferredDelivery(message.content)
+                    content: this.contentForCli(message)
                 }
             }
         }
@@ -1090,9 +1115,6 @@ export class MessageService {
         // original Pi turn still exists. Its stored row may retain steer
         // provenance from a POST whose response was lost, so deliver the
         // duplicate through the same turn-safe deferred view as reconnect.
-        const cliContent = inserted.inserted
-            ? msg.content
-            : contentForDeferredDelivery(msg.content)
         const shouldEmitToCli = msg.deliveryState !== 'indeterminate'
         this.onSessionActivity?.(actualSessionId, msg.createdAt)
 
@@ -1116,7 +1138,7 @@ export class MessageService {
                         seq: msg.seq,
                         createdAt: msg.createdAt,
                         localId: msg.localId,
-                        content: cliContent
+                        content: this.contentForCli(msg, inserted.inserted)
                     }
                 }
             }
@@ -1205,7 +1227,7 @@ export class MessageService {
                         seq: msg.seq,
                         createdAt: msg.createdAt,
                         localId: msg.localId,
-                        content: contentForDeferredDelivery(msg.content)
+                        content: this.contentForCli(msg)
                     }
                 }
             }
@@ -1232,7 +1254,7 @@ export class MessageService {
                         seq: msg.seq,
                         createdAt: msg.createdAt,
                         localId: msg.localId,
-                        content: contentForDeferredDelivery(msg.content)
+                        content: this.contentForCli(msg)
                     }
                 }
             }
@@ -1284,7 +1306,7 @@ export class MessageService {
                         seq: msg.seq,
                         createdAt: msg.createdAt,
                         localId: msg.localId,
-                        content: contentForDeferredDelivery(msg.content)
+                        content: this.contentForCli(msg)
                     }
                 }
             }
