@@ -40,7 +40,7 @@ import { ReconnectingBanner } from '@/components/ReconnectingBanner'
 import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
 import { RunnerVersionSkewBanner } from '@/components/RunnerVersionSkewBanner'
 import { LoadingState } from '@/components/LoadingState'
-import { KnowledgeDialog } from '@/components/KnowledgeDialog'
+import { KnowledgeDialog, KnowledgeReviewContext } from '@/components/KnowledgeDialog'
 import { ToastContainer } from '@/components/ToastContainer'
 import { PwaUpdateProvider } from '@/lib/pwa-update-context'
 import { ToastProvider, useAddToast } from '@/lib/toast-context'
@@ -432,12 +432,11 @@ function AppInner() {
 
     const handleToast = useCallback((event: ToastEvent) => {
         const { title, sessionId } = event.data
-        const knowledge = title === 'Saved to Xiaomaque' ? 'shared.saveDone' : title === 'Xiaomaque save failed'
-            ? 'shared.saveFailed' : title === 'Waiting for Hub Runner' ? 'shared.offline' : undefined
-        if (knowledge) {
+        if (title === 'Saved to Xiaomaque' || title === 'Waiting for Hub Runner' || title === 'Xiaomaque save failed') {
             void queryClient.invalidateQueries({ queryKey: ['session-knowledge', sessionId] })
+            if (title !== 'Xiaomaque save failed') return
             addToast({
-                ...event.data, title: t(knowledge),
+                ...event.data, title: t('shared.saveFailed'),
                 action: { label: t('shared.viewResult'), onClick: () => setKnowledgeSession(sessionId) }
             })
             return
@@ -635,11 +634,13 @@ function AppInner() {
                     />
                     <RunnerVersionSkewBanner inStatusStack={connectionBannerHeight > 0} />
                     <div className="flex min-h-0 flex-1 flex-col">
-                        <Outlet />
+                        <KnowledgeReviewContext.Provider value={setKnowledgeSession}>
+                            <Outlet />
+                            {knowledgeSession ? <KnowledgeDialog key={knowledgeSession} api={api} sessionId={knowledgeSession}
+                                onClose={() => setKnowledgeSession(undefined)}/> : null}
+                        </KnowledgeReviewContext.Provider>
                     </div>
                 </div>
-                {knowledgeSession ? <KnowledgeDialog key={knowledgeSession} api={api} sessionId={knowledgeSession}
-                    onClose={() => setKnowledgeSession(undefined)}/> : null}
                 <ToastContainer />
                 <InstallPrompt />
             </VoiceProvider>

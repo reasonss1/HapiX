@@ -438,10 +438,10 @@ export function createWebApp(options: {
     const knowledge = new KnowledgeArchive(options.store, registry, options.getSyncEngine, {
         machineId: async () => (await readSettings(getSettingsFile(configuration.dataDir)))?.machineId,
         notify: async (namespace, sessionId, result) => {
-            const title = result.state === 'done' ? 'Saved to Xiaomaque'
-                : result.state === 'offline' ? 'Waiting for Hub Runner' : 'Xiaomaque save failed'
             await options.getSseManager()?.sendToast(namespace, {
-                type: 'toast', data: { title, body: result.project, sessionId, url: '/sessions/' + encodeURIComponent(sessionId) }
+                type: 'toast', data: {
+                    title: 'Xiaomaque save failed', body: result.project, sessionId, url: '/sessions/' + encodeURIComponent(sessionId)
+                }
             })
         }
     })

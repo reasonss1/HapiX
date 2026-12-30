@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
+import { ToastProvider, useToast } from '@/lib/toast-context'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ArchiveSessionDialog } from './ArchiveSessionDialog'
-import { KnowledgeDialog } from './KnowledgeDialog'
+import { KnowledgeDialog, KnowledgeReviewContext } from './KnowledgeDialog'
 import { SharedMcpSettings } from './settings/SharedMcpSettings'
 
 afterEach(cleanup)
 function show(view: React.ReactElement) {
     const client = new QueryClient()
-    return render(<QueryClientProvider client={client}><I18nProvider>{view}</I18nProvider></QueryClientProvider>)
+    return render(<QueryClientProvider client={client}><I18nProvider><ToastProvider>{view}</ToastProvider></I18nProvider></QueryClientProvider>)
 }
 it('defaults to the bound project, permits opting out of the archive and never writes on opening', async () => {
     const api = { knowledgeStatus: async () => ({ available: true, project: 'Alpha', projects: [] }) } as unknown as ApiClient
@@ -156,4 +157,35 @@ it('explains a Hub outage without asking the user to start the original device',
     show(<KnowledgeDialog api={api} sessionId="1" onClose={() => {}}/>)
     expect(await screen.findByText(/Waiting for the Hub Runner/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Generate and save' })).toBeDisabled()
+})
+
+it('dismisses the save dialog before the request completes and lets the user inspect a late failure', async () => {
+    let reject!: (error: Error) => void
+    const saveKnowledge = vi.fn(() => new Promise<never>((_, fail) => { reject = fail }))
+    const api = { saveKnowledge, knowledgeStatus: async () => ({ ...destinations, book: 'a' }) } as unknown as ApiClient
+    const review = vi.fn()
+    function View() {
+        const [open, setOpen] = useState(true)
+        const { toasts } = useToast()
+        return <KnowledgeReviewContext.Provider value={review}>
+            {open && <KnowledgeDialog api={api} sessionId="original" onClose={() => setOpen(false)}/>}
+            {toasts.map(toast => <div role="alert" key={toast.id}>
+                {toast.title} {toast.body}
+                {toast.action && <button onClick={toast.action.onClick}>{toast.action.label}</button>}
+            </div>)}
+        </KnowledgeReviewContext.Provider>
+    }
+    show(<View/>)
+    await screen.findByDisplayValue('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Generate and save' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await waitFor(() => expect(saveKnowledge).toHaveBeenCalledOnce())
+    await act(async () => reject(new Error('unavailable')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save to Xiaomaque Alpha')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(review).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }))
+    expect(review).toHaveBeenCalledWith('original')
+    expect(saveKnowledge).toHaveBeenCalledOnce()
 })

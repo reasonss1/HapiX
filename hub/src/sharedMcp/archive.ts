@@ -211,7 +211,6 @@ export class KnowledgeArchive {
         try {
             for (const job of this.store.knowledge.pending()) {
                 if (this.stopped) return
-                const previous = job.state
                 try {
                     this.verify(job)
                     const plan: Prepared = job.draft ? JSON.parse(job.draft) : await this.prepare(job)
@@ -232,7 +231,7 @@ export class KnowledgeArchive {
                     }
                 }
                 this.store.knowledge.put(job)
-                if (!this.stopped && previous !== job.state && this.store.sessions.getSessionByNamespace(job.session, job.namespace)) {
+                if (!this.stopped && job.state === 'failed' && this.store.sessions.getSessionByNamespace(job.session, job.namespace)) {
                     // A lost browser notification must never retry or invalidate a document write.
                     void this.host.notify?.(job.namespace, job.session, receipt(job)).catch(() => {})
                 }

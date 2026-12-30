@@ -1,7 +1,10 @@
 import { useState } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import { isOnSessionPage } from '@/lib/dictationSend'
+import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { ProjectName } from '@hapi/protocol'
 import type { ApiClient, SessionArchiveOptions } from '@/api/client'
-import { KnowledgeProject, useDestination, useKnowledge } from './KnowledgeDialog'
+import { KnowledgeProject, useDestination, useKnowledge, useKnowledgeFailure } from './KnowledgeDialog'
 import { useQueryClient } from '@tanstack/react-query'
 import { sessionArchiveMutationKey } from '@/hooks/mutations/useSessionActions'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -26,21 +29,26 @@ export function useBackgroundArchive(
 ) {
     const { t } = useTranslation()
     const addToast = useAddToast()
+    const reportFailure = useKnowledgeFailure()
     const client = useQueryClient()
     const run = async (retry = false, project?: string, book?: string, revision?: string) => {
         if (client.isMutating({ mutationKey: sessionArchiveMutationKey(sessionId), exact: true })) return
         const target = { sessionId, url: `/sessions/${sessionId}` }
         try {
-            let title = 'session.archived.title'
-            await archiveSession(retry, project ? {
-                project, book, revision,
-                onReceipt: receipt => {
-                    title = !receipt || receipt.state === 'failed' ? 'shared.partial'
-                        : receipt.state === 'done' ? 'shared.recorded' : 'shared.queued'
-                }
-            } : undefined)
-            if (project) void client.invalidateQueries({ queryKey: ['session-knowledge', sessionId] })
-            addToast({ ...target, title: t(title), body: sessionName, action: successAction })
+            if (project) {
+                await archiveSession(retry, {
+                    project, book, revision,
+                    onReceipt: receipt => {
+                        if (!receipt || receipt.state === 'failed') {
+                            reportFailure(sessionId, project, receipt?.error, true)
+                        }
+                    }
+                })
+                void client.invalidateQueries({ queryKey: ['session-knowledge', sessionId] })
+                return
+            }
+            await archiveSession(retry)
+            addToast({ ...target, title: t('session.archived.title'), body: sessionName, action: successAction })
         } catch (error) {
             const message = error instanceof Error ? error.message : t('dialog.error.default')
             addToast({
@@ -56,6 +64,7 @@ export function useBackgroundArchive(
 
 export function ArchiveSessionDialog(props: ArchiveSessionDialogProps) {
     const { t } = useTranslation()
+    const router = useRouter({ warn: false })
     const status = useKnowledge(props.api, props.sessionId, props.isOpen)
     const [selected, setSelected] = useState<boolean>()
     const [choice, setChoice] = useState<string>()
@@ -73,8 +82,12 @@ export function ArchiveSessionDialog(props: ArchiveSessionDialogProps) {
             confirmingLabel={t('dialog.archive.confirming')}
             onConfirm={async () => {
                 props.onClose()
-                if (include) await props.onConfirm(false, project.trim(), destination.book, status.data?.revision)
-                else await props.onConfirm(false, undefined)
+                if (!include) return props.onConfirm(false, undefined)
+                void props.onConfirm(false, project.trim(), destination.book, status.data?.revision)
+                // Navigate once at confirmation. A late response or retry must never move a different chat.
+                if (router && props.sessionId && isOnSessionPage(router.state.location.pathname, props.sessionId, { chatBesideFiles: true })) {
+                    void router.navigate({ to: '/sessions', replace: true, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
+                }
             }}
             keepOpenAfterConfirm
             isPending={props.isPending}

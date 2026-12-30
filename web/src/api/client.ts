@@ -1009,13 +1009,14 @@ export class ApiClient {
 
     saveKnowledge(sessionId: string, project: string, retryId?: string, book?: string, revision?: string) {
         return this.request<KnowledgeReceipt>('/api/sessions/' + encodeURIComponent(sessionId) + '/knowledge', {
-            method: 'POST', body: JSON.stringify({ project, retryId, book, revision })
+            method: 'POST', keepalive: true, body: JSON.stringify({ project, retryId, book, revision })
         })
     }
 
     async archiveSession(sessionId: string, options?: SessionArchiveOptions): Promise<void> {
         const result = await this.request<{ knowledge?: KnowledgeReceipt }>(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, {
             method: 'POST',
+            ...(options ? { keepalive: true } : {}),
             body: JSON.stringify(options ? { knowledge: { project: options.project, book: options.book, revision: options.revision } } : {})
         })
         options?.onReceipt(result.knowledge)

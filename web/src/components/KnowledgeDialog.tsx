@@ -1,13 +1,47 @@
-import { useId, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { createContext, useContext, useId, useState } from 'react'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ProjectName, type KnowledgeStatus } from '@hapi/protocol'
 import type { ApiClient } from '@/api/client'
 import { useTranslation } from '@/lib/use-translation'
+import { useAddToast } from '@/lib/toast-context'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+
+export const KnowledgeReviewContext = createContext<((sessionId: string) => void) | null>(null)
+
+function knowledgeErrorKey(error: string) {
+    switch (error) {
+        case 'conflict': return 'shared.conflict'
+        case 'upgrade': return 'shared.upgrade'
+        case 'empty': return 'shared.empty'
+        case 'hub_unconfigured': return 'shared.hubSetup'
+        case 'hub_upgrade': return 'shared.hubUpgrade'
+        case 'interrupted': return 'shared.interrupted'
+        case 'permissions': return 'shared.permissions'
+        case 'rejected': return 'shared.rejected'
+        case 'changed': return 'shared.changed'
+        case 'rate_limit': return 'shared.rate'
+        default: return error.startsWith('model_') || error === 'invalid_draft' ? 'shared.model' : 'shared.check'
+    }
+}
+
+export function useKnowledgeFailure() {
+    const { t } = useTranslation()
+    const addToast = useAddToast()
+    const review = useContext(KnowledgeReviewContext)
+    return (sessionId: string, project: string, error?: string, archived = false) => {
+        addToast({
+            sessionId, url: '/sessions/' + encodeURIComponent(sessionId),
+            title: t(archived ? 'shared.partial' : 'shared.saveFailed'),
+            body: error ? project + ' — ' + t(knowledgeErrorKey(error)) : project,
+            action: review ? { label: t('shared.viewResult'), onClick: () => review(sessionId) } : undefined
+        })
+    }
+}
 
 export function useKnowledge(api: ApiClient | null | undefined, sessionId: string | undefined, open: boolean) {
     return useQuery({
         queryKey: ['session-knowledge', sessionId],
+        staleTime: 0,
         enabled: !!api?.knowledgeStatus && !!sessionId && open,
         queryFn: () => api!.knowledgeStatus(sessionId!),
         retry: false,
@@ -63,9 +97,19 @@ export function KnowledgeDialog({ api, sessionId, onClose }: { api: ApiClient; s
     const status = data && failed?.book ? { ...data, book: failed.book, project: failed.project } : data
     const name = project ?? status?.project ?? ''
     const destination = useDestination(status, name)
+    const client = useQueryClient()
+    const reportFailure = useKnowledgeFailure()
+    const mutationKey = ['save-knowledge', sessionId]
+    const submitting = useIsMutating({ mutationKey, exact: true }) > 0
     const save = useMutation({
+        mutationKey,
         mutationFn: (retryId?: string) => api.saveKnowledge(sessionId, name.trim(), retryId, destination.book, status?.revision),
-        onSuccess: () => { void query.refetch() }
+        // Mutation callbacks still run after the dialog unmounts.
+        onSuccess: receipt => {
+            if (!receipt || receipt.state === 'failed') reportFailure(sessionId, name.trim(), receipt?.error)
+        },
+        onError: () => reportFailure(sessionId, name.trim(), 'unavailable'),
+        onSettled: () => { void client.invalidateQueries({ queryKey: ['session-knowledge', sessionId] }) }
     })
     const latest = status?.latest
     const working = latest && latest.state !== 'failed' && latest.state !== 'done'
@@ -78,26 +122,19 @@ export function KnowledgeDialog({ api, sessionId, onClose }: { api: ApiClient; s
     return <ConfirmDialog isOpen title={t('shared.archive')} onClose={onClose}
         description={t(description)}
         confirmLabel={t(label)} confirmingLabel={t('loading')}
-        isPending={save.isPending} keepOpenAfterConfirm
+        isPending={submitting} keepOpenAfterConfirm
         isConfirmDisabled={query.isLoading || Boolean(status?.available && (working || !destination.valid || !ProjectName.safeParse(name).success))}
         onConfirm={async () => {
             if (!status?.available) return onClose()
-            try { await save.mutateAsync(retry ? latest.id : undefined) }
-            catch {
-                void query.refetch()
-                throw new Error(t('shared.check'))
-            }
+            if (client.isMutating({ mutationKey, exact: true })) return
+            save.mutate(retry ? latest.id : undefined)
+            onClose()
         }}>
         {status?.available ? <KnowledgeProject destination={destination} value={name} change={setProject} status={status}/> : null}
         {latest ? <div className="mt-3 space-y-2 break-words border-t border-[var(--app-border)] pt-3 text-sm" role="status">
             <p className="text-xs text-[var(--app-hint)]">{t('shared.latest')} · {t(`shared.${latest.state}`)}</p>
             <p className="font-medium">{previous && previous + ' → '}{latest.project}</p>
-            {latest.error ? <p className="text-[var(--app-hint)]">{t(latest.error === 'conflict' ? 'shared.conflict'
-                : latest.error === 'upgrade' ? 'shared.upgrade' : latest.error === 'empty' ? 'shared.empty'
-                : latest.error === 'hub_unconfigured' ? 'shared.hubSetup' : latest.error === 'hub_upgrade' ? 'shared.hubUpgrade'
-                : latest.error === 'interrupted' ? 'shared.interrupted' : latest.error === 'permissions' ? 'shared.permissions'
-                : latest.error.startsWith('model_') ? 'shared.model' : latest.error === 'rejected' ? 'shared.rejected'
-                : 'shared.check')} ({latest.error})</p> : null}
+            {latest.error ? <p className="text-[var(--app-hint)]">{t(knowledgeErrorKey(latest.error))} ({latest.error})</p> : null}
             {latest.links.map(link => <a key={link.url} className="block break-all text-[var(--app-link)] underline"
                 href={link.url} target="_blank" rel="noreferrer">{link.title} ↗</a>)}
         </div> : null}

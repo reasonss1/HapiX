@@ -12,6 +12,18 @@ describe('ApiClient error mapping', () => {
         globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
     })
 
+    it('keeps small background knowledge submissions alive when leaving the page', async () => {
+        const api = new ApiClient('test-token')
+        const onReceipt = vi.fn()
+        fetchMock.mockResolvedValueOnce(Response.json({ ok: true, knowledgeError: true }))
+        await api.archiveSession('s', { project: 'Folder', book: 'book', onReceipt })
+        expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', keepalive: true })
+        expect(onReceipt).toHaveBeenCalledWith(undefined)
+        fetchMock.mockResolvedValueOnce(Response.json({ state: 'pending' }))
+        await api.saveKnowledge('s', 'Folder', undefined, 'book')
+        expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', keepalive: true })
+    })
+
     it('encodes machine ids and sends structured agent update requests', async () => {
         const body = { tools: [], checkedAt: null }
         fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }))

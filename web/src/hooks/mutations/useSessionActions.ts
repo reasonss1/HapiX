@@ -106,9 +106,9 @@ export function useSessionActions(
         onSuccess: () => void invalidateSession(),
     }
     const archiveMutation = useMutation(archiveOptions)
-    // The toast may outlive this view. Keep retries bound to the original
-    // session even if React has reused the mutation observer for another one.
-    const archiveSession = (retry = false, options?: SessionArchiveOptions) => retry
+    // Background saves and toast retries may outlive this view. Keep them bound
+    // to the original session without blocking actions in a newly selected chat.
+    const archiveSession = (retry = false, options?: SessionArchiveOptions) => retry || options
         ? queryClient.getMutationCache().build(queryClient, archiveOptions).execute(options)
         : archiveMutation.mutateAsync(options)
 

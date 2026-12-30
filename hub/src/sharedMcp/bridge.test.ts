@@ -309,7 +309,6 @@ it('retries an old source Runner failure only on request, keeping the original b
     const upgraded = new KnowledgeArchive(store, registry, () => engine, {
         ...host, notify: async (ns, sid, result) => {
             events.push([ns, sid, result.project, result.state])
-            throw new Error('browser disconnected')
         }
     })
     await upgraded.tick()
@@ -318,13 +317,13 @@ it('retries an old source Runner failure only on request, keeping the original b
     await upgraded.enqueue(session, 'Alpha', ticket.id, 'book')
     await upgraded.tick()
     expect(requests.slice(0, 2)).toEqual(['hub', session.namespace])
-    expect(events).toEqual([[session.namespace, session.id, 'Alpha', 'done']])
+    expect(events).toEqual([])
     expect((await upgraded.status(session)).latest).toMatchObject({ state: 'done', id: ticket.id, book: 'book' })
     await expect(upgraded.enqueue(session, 'Alpha', ticket.id, 'book')).rejects.toThrow('changed')
     expect(calls.filter(name => name === 'library_create_doc')).toHaveLength(1)
 })
 
-it('can save a session without a source device and reports central outages once until recovery', async () => {
+it('silently waits for the Hub and saves without a source device', async () => {
     await registry.save('default', input, selection.tools, selection.book)
     const { session, machine, engine, requests } = fixture()
     delete session.metadata!.machineId
@@ -336,11 +335,12 @@ it('can save a session without a source device and reports central outages once 
     await service.enqueue(session, 'Alpha')
     await service.tick()
     await service.tick()
-    expect(events).toEqual(['offline'])
+    expect(events).toEqual([])
     expect(requests).toHaveLength(0)
     machine.active = true
     await service.tick()
-    expect(events).toEqual(['offline', 'done'])
+    expect(events).toEqual([])
+    expect((await service.status(session)).latest?.state).toBe('done')
     expect(requests.slice(0, 2)).toEqual(['hub', 'default'])
 })
 
@@ -376,5 +376,25 @@ it('never falls back to a source device if the Hub Runner is missing, outdated o
     expect(events).toEqual(['hub_unconfigured', 'hub_upgrade', 'changed'])
     expect(new Set(lookups)).toEqual(new Set(['hub']))
     expect(requests).toHaveLength(0)
+    expect(calls).not.toContain('library_create_doc')
+})
+
+it('reports a background failure once without resubmitting when the browser disconnects', async () => {
+    await registry.save('default', input, selection.tools, selection.book)
+    const { session, machine, engine } = fixture()
+    machine.active = true
+    engine.todoAssistant = async () => ({ ok: false, reason: 'timeout' })
+    const events: string[][] = []
+    const service = new KnowledgeArchive(store, registry, () => engine, {
+        ...host, notify: async (ns, sid, result) => {
+            events.push([ns, sid, result.project, result.state, result.error!])
+            throw new Error('browser disconnected')
+        }
+    })
+    await service.enqueue(session, 'Alpha')
+    await service.tick()
+    await service.tick()
+    expect(events).toEqual([[session.namespace, session.id, 'Alpha', 'failed', 'model_timeout']])
+    expect((await service.status(session)).latest).toMatchObject({ state: 'failed', error: 'model_timeout' })
     expect(calls).not.toContain('library_create_doc')
 })
