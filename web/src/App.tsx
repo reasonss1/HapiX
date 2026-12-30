@@ -40,6 +40,7 @@ import { ReconnectingBanner } from '@/components/ReconnectingBanner'
 import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
 import { RunnerVersionSkewBanner } from '@/components/RunnerVersionSkewBanner'
 import { LoadingState } from '@/components/LoadingState'
+import { KnowledgeDialog } from '@/components/KnowledgeDialog'
 import { ToastContainer } from '@/components/ToastContainer'
 import { PwaUpdateProvider } from '@/lib/pwa-update-context'
 import { ToastProvider, useAddToast } from '@/lib/toast-context'
@@ -84,6 +85,7 @@ function AppInner() {
     const matchRoute = useMatchRoute()
     const router = useRouter()
     const addToast = useAddToast()
+    const [knowledgeSession, setKnowledgeSession] = useState<string>()
 
     useEffect(() => {
         let cancelled = false
@@ -233,6 +235,7 @@ function AppInner() {
         baseUrlRef.current = baseUrl
         isFirstConnectRef.current = true
         syncTokenRef.current = 0
+        setKnowledgeSession(undefined)
         queryClient.clear()
     }, [baseUrl, queryClient])
 
@@ -428,6 +431,17 @@ function AppInner() {
     }, [t])
 
     const handleToast = useCallback((event: ToastEvent) => {
+        const { title, sessionId } = event.data
+        const knowledge = title === 'Saved to Xiaomaque' ? 'shared.saveDone' : title === 'Xiaomaque save failed'
+            ? 'shared.saveFailed' : title === 'Waiting for Hub Runner' ? 'shared.offline' : undefined
+        if (knowledge) {
+            void queryClient.invalidateQueries({ queryKey: ['session-knowledge', sessionId] })
+            addToast({
+                ...event.data, title: t(knowledge),
+                action: { label: t('shared.viewResult'), onClick: () => setKnowledgeSession(sessionId) }
+            })
+            return
+        }
         const localized = translateIncomingToast(event.data.title, event.data.body)
         addToast({
             title: localized.title,
@@ -435,7 +449,7 @@ function AppInner() {
             sessionId: event.data.sessionId,
             url: event.data.url
         })
-    }, [addToast, translateIncomingToast])
+    }, [addToast, translateIncomingToast, queryClient, t])
 
     const globalEventSubscription = useMemo(() => getAppGlobalSseSubscription(), [])
     const sessionEventSubscription = useMemo(
@@ -624,6 +638,8 @@ function AppInner() {
                         <Outlet />
                     </div>
                 </div>
+                {knowledgeSession ? <KnowledgeDialog key={knowledgeSession} api={api} sessionId={knowledgeSession}
+                    onClose={() => setKnowledgeSession(undefined)}/> : null}
                 <ToastContainer />
                 <InstallPrompt />
             </VoiceProvider>

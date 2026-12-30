@@ -131,3 +131,29 @@ it('connects a read-only multi-library Key without selecting any book', async ()
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(),
         { allBooks: true, followTools: true, book: undefined, tools: ['library_search'] }, undefined))
 })
+
+it('offers an explicit Hub retry for an old Runner failure without using the newer repository binding', async () => {
+    const save = vi.fn(async () => {})
+    const api = { saveKnowledge: save, knowledgeStatus: async () => ({
+        ...destinations, book: 'b', project: 'New location',
+        latest: { id: 'old', book: 'a', project: 'Original', state: 'failed', error: 'upgrade', links: [] }
+    }) } as unknown as ApiClient
+    show(<KnowledgeDialog api={api} sessionId="1" onClose={() => {}}/>)
+    expect(await screen.findByText(/Retry on the Hub/)).toBeVisible()
+    expect(screen.getByText(/The original device can be offline/)).toBeVisible()
+    expect(screen.getByLabelText('Destination library')).toHaveValue('a')
+    expect(screen.getByDisplayValue('Original')).toBeVisible()
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith('1', 'Original', 'old', 'a', 'grant'))
+})
+
+it('explains a Hub outage without asking the user to start the original device', async () => {
+    const api = { knowledgeStatus: async () => ({
+        ...destinations, book: 'a',
+        latest: { id: 'job', book: 'a', project: 'Alpha', state: 'offline', links: [] }
+    }) } as unknown as ApiClient
+    show(<KnowledgeDialog api={api} sessionId="1" onClose={() => {}}/>)
+    expect(await screen.findByText(/Waiting for the Hub Runner/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Generate and save' })).toBeDisabled()
+})

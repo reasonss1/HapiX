@@ -77,14 +77,15 @@ async function runLibraryTest(multiple: boolean) {
         let summary = '通过中台共享 MCP'
         const engine = {
             getSessionByNamespace: () => session,
-            getMachineByNamespace: () => ({ active: true, metadata: { capabilities: ['todo-assistant'] } }),
+            getMachineByNamespace: (id: string) => id === 'hub'
+                ? { active: true, metadata: { capabilities: ['todo-assistant'] } } : undefined,
             todoAssistant: async () => ({ ok: true, text: JSON.stringify({ consensus: summary, topics: [
                 { kind: '问题与解决方案', title: '连接报错', summary: '检查授权', body: 'HTTP 401 时核对 Bearer 认证。' }
             ] }) })
         } as unknown as SyncEngine
-        const service = new KnowledgeArchive(store, registry, () => engine)
+        const service = new KnowledgeArchive(store, registry, () => engine, { machineId: async () => 'hub' })
         const ticket = await service.enqueue(session, 'Example')
-        for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+        await service.tick()
         expect((await service.status(session)).latest).toMatchObject({ state: 'done' })
         expect((await service.status(session)).latest?.links).toHaveLength(2)
         expect((await service.enqueue(session, 'Example')).id).toBe(ticket.id)
@@ -114,7 +115,7 @@ async function runLibraryTest(multiple: boolean) {
             store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: '保留历史记录' } })
             summary = '追加记录保留历史'
             await service.enqueue(session, 'Example')
-            for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+            await service.tick()
             expect((await service.status(session)).latest?.state).toBe('done')
             const extended = await client.callTool({ name: 'project_context', arguments: {} })
             const current = overview.parse(extended.structuredContent)
@@ -144,7 +145,7 @@ async function runLibraryTest(multiple: boolean) {
         await expect(service.enqueue(session, 'Example', undefined, first, previous.revision)).rejects.toThrow('changed')
         const other = await service.enqueue(session, 'Example', undefined, second.book_id, options.revision)
         expect(other.book).toBe(second.book_id)
-        for (let i = 0; i < 150 && (await service.status(session)).latest?.state === 'writing'; i++) await Bun.sleep(100)
+        await service.tick()
         expect((await service.status(session)).latest).toMatchObject({ state: 'done' })
         expect((await service.status(session)).book).toBe(second.book_id)
         const both = await client.callTool({ name: 'library_search', arguments: { query: 'HTTP 401' } })

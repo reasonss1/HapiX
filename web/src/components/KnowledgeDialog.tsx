@@ -57,7 +57,10 @@ export function KnowledgeDialog({ api, sessionId, onClose }: { api: ApiClient; s
     const { t } = useTranslation()
     const query = useKnowledge(api, sessionId, true)
     const [project, setProject] = useState<string>()
-    const status = query.data
+    const data = query.data
+    // A failed receipt can predate a newer repository binding. Keep retries on the original path.
+    const failed = data?.latest?.state === 'failed' && data.latest.error !== 'empty' ? data.latest : undefined
+    const status = data && failed?.book ? { ...data, book: failed.book, project: failed.project } : data
     const name = project ?? status?.project ?? ''
     const destination = useDestination(status, name)
     const save = useMutation({
@@ -91,6 +94,8 @@ export function KnowledgeDialog({ api, sessionId, onClose }: { api: ApiClient; s
             <p className="font-medium">{previous && previous + ' → '}{latest.project}</p>
             {latest.error ? <p className="text-[var(--app-hint)]">{t(latest.error === 'conflict' ? 'shared.conflict'
                 : latest.error === 'upgrade' ? 'shared.upgrade' : latest.error === 'empty' ? 'shared.empty'
+                : latest.error === 'hub_unconfigured' ? 'shared.hubSetup' : latest.error === 'hub_upgrade' ? 'shared.hubUpgrade'
+                : latest.error === 'interrupted' ? 'shared.interrupted' : latest.error === 'permissions' ? 'shared.permissions'
                 : latest.error.startsWith('model_') ? 'shared.model' : latest.error === 'rejected' ? 'shared.rejected'
                 : 'shared.check')} ({latest.error})</p> : null}
             {latest.links.map(link => <a key={link.url} className="block break-all text-[var(--app-link)] underline"

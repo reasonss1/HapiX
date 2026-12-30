@@ -102,6 +102,8 @@ it('checks authentication, namespace, exact tools and enabled state for every ca
     expect((await req('/xiaomaque/call', 'mock', 'library_search')).status).toBe(404)
 })
 
+const host = { machineId: async () => 'hub' }
+
 function fixture() {
     const session = store.sessions.getOrCreateSession('archive-test', {
         machineId: 'original', path: '/repo', host: 'host', knowledgeProject: { id: 'a'.repeat(64), name: 'Alpha' }
@@ -109,7 +111,8 @@ function fixture() {
     const machine = { active: false, metadata: { capabilities: ['todo-assistant'] } }
     const requests: string[] = []
     const engine = {
-        getSessionByNamespace: () => session, getMachineByNamespace: () => machine,
+        getSessionByNamespace: () => store.sessions.getSessionByNamespace(session.id, session.namespace) && session,
+        getMachineByNamespace: (id: string, ns: string) => id === 'hub' && ns === 'default' ? machine : undefined,
         resolveSessionAccess: () => ({ ok: true, sessionId: session.id, session }),
         archiveSession: async () => {},
         todoAssistant: async (id: string, ns: string, request: { prompt: string }) => {
@@ -122,11 +125,11 @@ function fixture() {
     return { machine, engine, session, requests }
 }
 
-it('preserves archive behavior unless explicitly selected and waits for the original device after a restart', async () => {
+it('only archives on request and resumes on the Hub after a restart without the source device', async () => {
     await registry.save('default', input, selection.tools, selection.book)
     const { session, machine, engine, requests } = fixture()
     session.active = true
-    const service = new KnowledgeArchive(store, registry, () => engine)
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     const app = new Hono<WebAppEnv>()
     app.use('*', async (c, next) => { c.set('namespace', 'default'); await next() })
     app.route('/api', createSessionsRoutes(() => engine, { knowledge: service }))
@@ -134,13 +137,14 @@ it('preserves archive behavior unless explicitly selected and waits for the orig
     expect(await (await request({})).json()).toEqual({ ok: true })
     expect((await service.status(session)).latest).toBeUndefined()
     expect((await request({ knowledge: { project: 'Alpha' } })).status).toBe(200)
+    await service.tick()
     expect((await service.status(session)).latest?.state).toBe('offline')
     expect(requests).toHaveLength(0)
     service.stop()
     machine.active = true
-    const resume = new KnowledgeArchive(store, registry, () => engine)
+    const resume = new KnowledgeArchive(store, registry, () => engine, host)
     await resume.tick()
-    expect(requests.slice(0, 2)).toEqual(['original', 'default'])
+    expect(requests.slice(0, 2)).toEqual(['hub', 'default'])
     expect(requests[2]).toContain('symptom')
     expect(requests[2]).not.toContain('opaque-secret')
     expect(requests[2]).not.toContain('raw output')
@@ -159,9 +163,9 @@ it('stops on concurrent manual edits without issuing a write', async () => {
         if (name === 'library_search') return asResult({ items: [{ ...article, version: String(++version) }], next_after_id: null })
         return asResult({ ...article, version: String(version), text: '手工内容', next_offset: null })
     }
-    const service = new KnowledgeArchive(store, registry, () => engine)
-    await service.enqueue(session, 'Alpha')
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     machine.active = true
+    await service.enqueue(session, 'Alpha')
     await service.tick()
     expect((await service.status(session)).latest).toMatchObject({ state: 'failed', error: 'conflict' })
     expect(calls).not.toContain('library_update_doc')
@@ -197,7 +201,7 @@ it('uses the selected authentication scheme on each Streamable HTTP request and 
 it('forgets queued work when its source session is deleted', async () => {
     await registry.save('default', input, selection.tools, selection.book)
     const { session, machine, engine, requests } = fixture()
-    const service = new KnowledgeArchive(store, registry, () => engine)
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     await service.enqueue(session, 'Alpha')
     expect(store.knowledge.pending()).toHaveLength(1)
     expect(store.sessions.deleteSession(session.id, session.namespace)).toBe(true)
@@ -221,7 +225,7 @@ it('accepts read-only grants with no destination and follows the live Key grant'
     }
     await registry.save('default', input, enabled, undefined, undefined, { followTools: true })
     const { session, engine, requests } = fixture()
-    const service = new KnowledgeArchive(store, registry, () => engine)
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     expect(await service.status(session)).toMatchObject({ available: false, readOnly: true, books: granted })
     await expect(service.enqueue(session, 'Alpha', undefined, 'first')).rejects.toThrow('disabled')
     expect(requests.length).toBe(0)
@@ -245,10 +249,11 @@ it('restores the matching receipt and repository destination when reusing an ear
     }
     await registry.save('default', input, selection.tools)
     const { session, engine, machine, requests } = fixture()
-    const service = new KnowledgeArchive(store, registry, () => engine)
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     const submit = (book: string) => service.enqueue(session, 'Alpha', undefined, book)
     const first = await submit('book')
     await submit('target')
+    await service.tick()
     machine.active = true
     await service.tick()
     expect((await service.status(session)).book).toBe('target')
@@ -265,7 +270,7 @@ it('does not preselect a legacy forced location or redirect writes when the gran
     fake.call = async (name, args) => name === 'library_list_books' ? asResult({ books }) : original(name, args)
     await registry.save('default', input, selection.tools, 'book')
     const { session, engine, requests, machine } = fixture()
-    const service = new KnowledgeArchive(store, registry, () => engine)
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
     const config = registry.current('default', 'xiaomaque')!
     store.knowledge.bind(libraryScope('default', config), 'a'.repeat(64), 'Alpha')
     const options = await service.status(session)
@@ -278,12 +283,98 @@ it('does not preselect a legacy forced location or redirect writes when the gran
     expect(calls).not.toContain('library_search')
     await expect(service.enqueue(session, 'Alpha')).rejects.toThrow('book_required')
     await service.enqueue(session, 'Alpha', undefined, 'target')
+    await service.tick()
     books.pop()
     machine.active = true
     await service.tick()
+    expect((await service.status(session, true)).latest).toBeUndefined()
+    expect(store.knowledge.jobs(session.namespace, session.id)[0].error).toBe('permissions')
     expect(requests).toHaveLength(0)
     expect(calls).not.toContain('library_create_doc')
     await expect(service.enqueue(session, 'Alpha', undefined, 'target')).rejects.toThrow('book_required')
     books[0] = { book_id: 'other', name: 'Other' }
     await expect(service.enqueue(session, 'Alpha')).rejects.toThrow('book_required')
+})
+
+it('retries an old source Runner failure only on request, keeping the original book and job', async () => {
+    await registry.save('default', input, selection.tools, selection.book)
+    const { session, machine, engine, requests } = fixture()
+    const service = new KnowledgeArchive(store, registry, () => engine, host)
+    const ticket = await service.enqueue(session, 'Alpha')
+    await service.tick()
+    const [old] = store.knowledge.jobs(session.namespace, session.id)
+    store.knowledge.put({ ...old, state: 'failed', error: 'upgrade' })
+    machine.active = true
+    const events: string[][] = []
+    const upgraded = new KnowledgeArchive(store, registry, () => engine, {
+        ...host, notify: async (ns, sid, result) => {
+            events.push([ns, sid, result.project, result.state])
+            throw new Error('browser disconnected')
+        }
+    })
+    await upgraded.tick()
+    expect(requests).toHaveLength(0)
+    expect((await upgraded.status(session)).latest).toMatchObject({ error: 'upgrade', book: 'book' })
+    await upgraded.enqueue(session, 'Alpha', ticket.id, 'book')
+    await upgraded.tick()
+    expect(requests.slice(0, 2)).toEqual(['hub', session.namespace])
+    expect(events).toEqual([[session.namespace, session.id, 'Alpha', 'done']])
+    expect((await upgraded.status(session)).latest).toMatchObject({ state: 'done', id: ticket.id, book: 'book' })
+    await expect(upgraded.enqueue(session, 'Alpha', ticket.id, 'book')).rejects.toThrow('changed')
+    expect(calls.filter(name => name === 'library_create_doc')).toHaveLength(1)
+})
+
+it('can save a session without a source device and reports central outages once until recovery', async () => {
+    await registry.save('default', input, selection.tools, selection.book)
+    const { session, machine, engine, requests } = fixture()
+    delete session.metadata!.machineId
+    const events: string[] = []
+    const service = new KnowledgeArchive(store, registry, () => engine, {
+        ...host, notify: async (_, __, result) => { events.push(result.state) }
+    })
+    expect((await service.status(session)).available).toBe(true)
+    await service.enqueue(session, 'Alpha')
+    await service.tick()
+    await service.tick()
+    expect(events).toEqual(['offline'])
+    expect(requests).toHaveLength(0)
+    machine.active = true
+    await service.tick()
+    expect(events).toEqual(['offline', 'done'])
+    expect(requests.slice(0, 2)).toEqual(['hub', 'default'])
+})
+
+it('never falls back to a source device if the Hub Runner is missing, outdated or replaced', async () => {
+    await registry.save('default', input, selection.tools, selection.book)
+    const { session, machine, engine, requests } = fixture()
+    machine.active = true
+    const lookups: string[] = []
+    const events: string[] = []
+    const available = engine.getMachineByNamespace
+    engine.getMachineByNamespace = (id, ns) => {
+        lookups.push(id)
+        return available(id, ns)
+    }
+    let hubId: string | undefined
+    const service = new KnowledgeArchive(store, registry, () => engine, {
+        machineId: async () => hubId, notify: async (_, __, result) => { events.push(result.error!) }
+    })
+    const ticket = await service.enqueue(session, 'Alpha')
+    await service.tick()
+    hubId = 'hub'
+    machine.metadata.capabilities = []
+    await service.enqueue(session, 'Alpha', ticket.id, 'book')
+    await service.tick()
+    machine.metadata.capabilities = ['todo-assistant']
+    const call = fake.call
+    fake.call = async (name, args) => {
+        if (name === 'library_search') hubId = 'replacement'
+        return call(name, args)
+    }
+    await service.enqueue(session, 'Alpha', ticket.id, 'book')
+    await service.tick()
+    expect(events).toEqual(['hub_unconfigured', 'hub_upgrade', 'changed'])
+    expect(new Set(lookups)).toEqual(new Set(['hub']))
+    expect(requests).toHaveLength(0)
+    expect(calls).not.toContain('library_create_doc')
 })

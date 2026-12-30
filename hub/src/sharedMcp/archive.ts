@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { Store } from '../store'
 import type { ArchiveJob } from '../store/knowledge'
 import type { Session, SyncEngine } from '../sync/syncEngine'
+import { enqueueAssistant } from '../web/todoAssistant'
 import { extractTitleMessage } from '../sync/titleSuggestion'
 import { bindingScope, documentLink, findProjectDocs, libraryCall, libraryScope, listBooks, readDocument, requiredTools, savedDoc, type Doc } from './library'
 import { BridgeError, type Remote } from './transport'
@@ -59,12 +60,21 @@ function prompt(project: string, text: string, docs: Doc[], consensus: string) {
 
 type Prepared = { content: Draft; docs: Doc[] }
 
+type ArchiveHost = {
+    // Local installation identity, never a display name or a value from a session.
+    machineId: () => Promise<string | undefined>
+    notify?: (namespace: string, session: string, result: KnowledgeReceipt) => Promise<void>
+}
+
 export class KnowledgeArchive {
     private timer?: ReturnType<typeof setInterval>
-    private running = false
+    private running?: Promise<void>
     private stopped = false
 
-    constructor(private store: Store, private registry: Registry, private engine: () => SyncEngine | null) {}
+    constructor(
+        private store: Store, private registry: Registry, private engine: () => SyncEngine | null,
+        private host: ArchiveHost
+    ) {}
 
     start() {
         this.stopped = false
@@ -112,7 +122,7 @@ export class KnowledgeArchive {
         // A previous device access restriction is not an archive default.
         const fallback = config.allBooks ? books.find(b => b.book_id === config.book)?.book_id : undefined
         return {
-            available: Boolean(session.metadata?.machineId && books.length && access.writable),
+            available: Boolean(books.length && access.writable),
             revision: config.revision, books, readOnly: !access.writable,
             book: binding?.book ?? fallback ?? (books.length === 1 ? books[0].book_id : undefined),
             project: binding?.project ?? latest?.project ?? suggested, projects: [...new Set(projects.map(p => p.project))].sort(),
@@ -144,8 +154,9 @@ export class KnowledgeArchive {
         const status = await this.status(session, true)
         const ns = session.namespace
         const config = this.registry.current(ns, 'xiaomaque')
-        const device = session.metadata?.machineId
-        if (!device || !config || !status.available) throw new BridgeError('disabled')
+        // Preserve source identity in old receipts and fingerprints. It does not route inference.
+        const device = session.metadata?.machineId ?? ''
+        if (!config || !status.available) throw new BridgeError('disabled')
         if (config.revision !== status.revision || (revision && revision !== config.revision)) throw new BridgeError('changed')
         // Older clients did not send a destination. Never guess after a grant change.
         const book = target ?? (!config.allBooks && status.books?.length === 1 ? config.book : undefined)
@@ -182,45 +193,61 @@ export class KnowledgeArchive {
         const engine = this.engine()
         const session = engine?.getSessionByNamespace(job.session, job.namespace)
         const config = this.registry.current(job.namespace, 'xiaomaque')
-        if (this.stopped || !engine || session?.metadata?.machineId !== job.device || !config ||
+        if (this.stopped || !engine || !session || (session.metadata?.machineId ?? '') !== job.device || !config ||
             libraryScope(job.namespace, config, job.book) !== job.scope || this.store.messages.getMessageEpoch(job.session) !== job.epoch) {
             throw new BridgeError('changed')
         }
         return engine
     }
 
-    async tick() {
-        if (this.stopped || this.running || !this.engine()) return
-        this.running = true
+    tick(): Promise<void> {
+        if (this.running) return this.running
+        if (this.stopped || !this.engine()) return Promise.resolve()
+        this.running = this.drain().finally(() => { this.running = undefined })
+        return this.running
+    }
+
+    private async drain() {
         try {
             for (const job of this.store.knowledge.pending()) {
                 if (this.stopped) return
+                const previous = job.state
                 try {
-                    const engine = this.verify(job)
-                    const machine = engine.getMachineByNamespace(job.device, job.namespace)
-                    if (!machine?.active) {
-                        if (job.state !== 'offline') this.store.knowledge.put({ ...job, state: 'offline' })
-                        continue
-                    }
-                    if (!machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.TodoAssistant)) throw new BridgeError('upgrade')
-                    job.state = 'writing'
-                    this.store.knowledge.put(job)
+                    this.verify(job)
                     const plan: Prepared = job.draft ? JSON.parse(job.draft) : await this.prepare(job)
+                    this.verify(job)
+                    job.state = 'writing'
                     job.draft = JSON.stringify(plan)
                     this.store.knowledge.put(job)
                     await this.publish(job, plan)
                     job.state = 'done'
                     job.draft = undefined
                 } catch (e) {
-                    job.state = 'failed'
-                    job.error = e instanceof BridgeError ? e.code : 'unavailable'
-                    if (job.error === 'conflict') job.draft = undefined
+                    if (e instanceof BridgeError && e.code === 'hub_offline') {
+                        job.state = 'offline'
+                    } else {
+                        job.state = 'failed'
+                        job.error = e instanceof BridgeError ? e.code : 'unavailable'
+                        if (job.error === 'conflict') job.draft = undefined
+                    }
                 }
                 this.store.knowledge.put(job)
+                if (!this.stopped && previous !== job.state && this.store.sessions.getSessionByNamespace(job.session, job.namespace)) {
+                    // A lost browser notification must never retry or invalidate a document write.
+                    void this.host.notify?.(job.namespace, job.session, receipt(job)).catch(() => {})
+                }
             }
         } catch {
             console.warn('[Knowledge] Unable to process archive queue')
-        } finally { this.running = false }
+        }
+    }
+
+    private checkHost(job: ArchiveJob, id: string) {
+        const engine = this.verify(job)
+        const machine = engine.getMachineByNamespace(id, job.namespace)
+        if (!machine?.active) throw new BridgeError('hub_offline')
+        if (!machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.TodoAssistant)) throw new BridgeError('hub_upgrade')
+        return engine
     }
 
     private async destination(job: ArchiveJob, remote: Remote, config: SharedConnection) {
@@ -231,6 +258,9 @@ export class KnowledgeArchive {
     }
 
     private async prepare(job: ArchiveJob): Promise<Prepared> {
+        const hubId = await this.host.machineId()
+        if (!hubId) throw new BridgeError('hub_unconfigured')
+        const engine = this.checkHost(job, hubId)
         const text = this.transcript(job.session, job.seq)
         if (!text) throw new BridgeError('empty')
         if (hash(JSON.stringify([job.device, job.project, job.epoch, text])) !== job.fingerprint) throw new BridgeError('changed')
@@ -241,14 +271,24 @@ export class KnowledgeArchive {
             const consensus = old ? (await readDocument(remote, book, old.doc_id, old.version)).text : ''
             return { docs, consensus, revision: config.revision }
         })
-        // The existing isolated, text-only Codex RPC is addressed to this session's own Runner.
-        const result = await this.verify(job).todoAssistant(job.device, job.namespace, {
-            type: 'plan', id: job.id, prompt: prompt(job.project, text, docs, consensus)
+        const result = await enqueueAssistant(engine, hubId, 'background', async () => {
+            // Recheck after waiting. No other device may receive this transcript.
+            if (await this.host.machineId() !== hubId || this.registry.current(job.namespace, 'xiaomaque')?.revision !== revision) {
+                throw new BridgeError('changed')
+            }
+            const current = this.checkHost(job, hubId)
+            // Persist before the first operation that could consume model quota.
+            job.state = 'writing'
+            this.store.knowledge.put(job)
+            const response = await current.todoAssistant(hubId, job.namespace, {
+                type: 'plan', id: job.id, prompt: prompt(job.project, text, docs, consensus)
+            })
+            if (!response.ok) throw new BridgeError('model_' + response.reason)
+            return response.text
         })
-        if (!result.ok) throw new BridgeError('model_' + result.reason)
         if (this.registry.current(job.namespace, 'xiaomaque')?.revision !== revision) throw new BridgeError('changed')
         try {
-            const raw = result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
+            const raw = result.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
             const content = draft.parse(JSON.parse(raw))
             const seen = new Set<string>()
             for (const topic of content.topics) {

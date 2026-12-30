@@ -61,6 +61,17 @@ class AssistantQueue {
 
 const queues = new WeakMap<SyncEngine, Map<string, AssistantQueue>>()
 
+// The isolated Codex RPC has one shared capacity per Runner, including Hub archives.
+export function enqueueAssistant(
+    engine: SyncEngine, machineId: string, priority: Priority, run: Work['run'], signal?: AbortSignal,
+): Promise<string> {
+    const devices = queues.get(engine) ?? new Map<string, AssistantQueue>()
+    queues.set(engine, devices)
+    const queue = devices.get(machineId) ?? new AssistantQueue()
+    devices.set(machineId, queue)
+    return queue.enqueue(priority, run, signal)
+}
+
 export function todoAssistantDevice(engine: SyncEngine | null, namespace: string, expectedDevice?: string) {
     const device = process.env.HAPI_TODO_PLANNING_DEVICE_NAME?.trim()
     if (!engine || !device || (expectedDevice !== undefined && expectedDevice !== device)) return null
@@ -80,11 +91,7 @@ export async function runTodoAssistant(
     if (!engine || !machine) throw new Error('Planning device unavailable')
     if (!prompt.trim() || prompt.length > TODO_ASSISTANT_PROMPT_LIMIT) throw new Error('Invalid planning prompt')
     const machineId = machine.id
-    const devices = queues.get(engine) ?? new Map<string, AssistantQueue>()
-    queues.set(engine, devices)
-    const queue = devices.get(machineId) ?? new AssistantQueue()
-    devices.set(machineId, queue)
-    return await queue.enqueue(priority, async () => {
+    return await enqueueAssistant(engine, machineId, priority, async () => {
         signal?.throwIfAborted()
         if (todoAssistantDevice(engine, namespace, expectedDevice)?.id !== machineId) {
             throw new Error('Planning device changed')

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { serveStatic } from 'hono/bun'
 import { getConfiguration } from '../configuration'
+import { getSettingsFile, readSettings } from '../config/settings'
 import { FOLLOW_SESSION_REDIRECTS_HEADER, PROTOCOL_VERSION } from '@hapi/protocol'
 import { APP_VERSION } from '@hapi/protocol/buildInfo'
 import { buildGeminiLiveSetupMessage, QWEN_REALTIME_MODEL } from '@hapi/protocol/voice'
@@ -434,7 +435,16 @@ export function createWebApp(options: {
     app.route('/api', createFeaturesRoutes())
     app.route('/api', createPasskeyManagementRoutes(passkeyDeps))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
-    const knowledge = new KnowledgeArchive(options.store, registry, options.getSyncEngine)
+    const knowledge = new KnowledgeArchive(options.store, registry, options.getSyncEngine, {
+        machineId: async () => (await readSettings(getSettingsFile(configuration.dataDir)))?.machineId,
+        notify: async (namespace, sessionId, result) => {
+            const title = result.state === 'done' ? 'Saved to Xiaomaque'
+                : result.state === 'offline' ? 'Waiting for Hub Runner' : 'Xiaomaque save failed'
+            await options.getSseManager()?.sendToast(namespace, {
+                type: 'toast', data: { title, body: result.project, sessionId, url: '/sessions/' + encodeURIComponent(sessionId) }
+            })
+        }
+    })
     options.onTodoReady?.(knowledge)
     app.route('/api', createSessionsRoutes(options.getSyncEngine, { knowledge }))
     app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
