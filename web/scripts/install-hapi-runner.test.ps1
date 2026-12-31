@@ -1,5 +1,6 @@
-# Run with powershell.exe or pwsh -NoProfile -File web/scripts/install-hapi-runner.test.ps1
-. (Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1')
+﻿# Run with powershell.exe or pwsh -NoProfile -File web/scripts/install-hapi-runner.test.ps1
+$installerPath = Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1'
+. $installerPath -Language en
 
 function Assert-True($Condition, $Message) {
     if (!$Condition) { throw $Message }
@@ -77,7 +78,76 @@ try {
     $manifest.sha256 = '../untrusted'
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'manifest'
 
-    $installer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../public/install-hapi-runner.ps1'))
+    & {
+        $Language = 'zh-CN'
+        $system = $env:SystemRoot
+        $homeDir = Join-Path $root 'private install'
+        $root = $homeDir
+        $archive = Join-Path $root 'sample.tgz'
+        $urlExpected = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
+        $attempts = @{ web = 0; resume = 0; sleeps = 0 }
+        function Start-Sleep { $attempts.sleeps++ }
+        function Invoke-WebRequest {
+            param($Uri, $OutFile, $MaximumRedirection)
+            $attempts.web++
+            Assert-True ($Uri -ceq $urlExpected -and $MaximumRedirection -eq 0) 'Wrong Codex origin'
+            [IO.File]::WriteAllText($OutFile, 'partial')
+            throw [Net.WebException]::new('private network details')
+        }
+        function Resume-CodexArchive($Curl, $Url, $Archive, $Timeout) {
+            $attempts.resume++
+            Assert-True ($Curl -eq $client -and $Url -ceq $urlExpected -and $Timeout -gt 0) 'Unexpected resume request'
+            Assert-True ([IO.File]::ReadAllText($Archive) -eq 'partial') 'Lost partial download'
+            [IO.File]::AppendAllText($Archive, '-complete')
+        }
+        try {
+            $env:SystemRoot = Join-Path $root 'mock system'
+            $client = Join-Path $env:SystemRoot 'System32\curl.exe'
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($client))
+            Assert-Rejected { Install-PrivateCodex } '无法从 registry.npmjs.org 下载 Codex'
+            Assert-True ($attempts.web -eq 3 -and $attempts.sleeps -eq 2) 'Expected bounded PowerShell retries'
+            Assert-True (@(Get-ChildItem -LiteralPath $root).Count -eq 1) 'Leaked staging files'
+            [IO.File]::WriteAllText($client, '')
+            Assert-Rejected { Get-PrivateCodexArchive $archive } 'SHA-256 校验失败'
+            Assert-True ($attempts.web -eq 4 -and $attempts.resume -eq 1) 'Checksum error must stop immediately'
+            Assert-True ([IO.File]::ReadAllText($archive) -eq 'partial-complete') 'Resume did not run'
+            & {
+                function Get-FileHash {
+                    param($LiteralPath, $Algorithm)
+                    Assert-True ($Algorithm -eq 'SHA256' -and [IO.File]::ReadAllText($LiteralPath) -eq 'partial-complete') 'Unchecked transfer'
+                    @{ Hash = 'a268036769577a16341c3adfa83671ad659d18e955f8293ef803ef8ada7774ed' }
+                }
+                Get-PrivateCodexArchive $archive
+            }
+            $existing = Join-Path $root 'codex-0.180.0'
+            $null = [IO.Directory]::CreateDirectory($existing)
+            [IO.File]::WriteAllText((Join-Path $existing 'keep.txt'), 'keep')
+            Assert-Rejected { Install-PrivateCodex } '已存在，未覆盖'
+            Assert-True ($attempts.web -eq 5 -and [IO.File]::Exists((Join-Path $existing 'keep.txt'))) 'Existing files were touched'
+        } finally {
+            $env:SystemRoot = $system
+        }
+    }
+    & {
+        $Language = 'zh-CN'
+        $stageDir = Join-Path $root 'stage'
+        $targetDir = Join-Path $root 'target'
+        $delays = [Collections.Generic.List[int]]::new()
+        function Start-Sleep([int]$Milliseconds) {
+            $delays.Add($Milliseconds)
+            if ($recover) { $null = [IO.Directory]::CreateDirectory($stageDir) }
+        }
+        $recover = $false
+        Assert-Rejected { Move-PrivateCodex $stageDir $targetDir } '文件占用和目录写入权限'
+        Assert-True (($delays -join ',') -eq '250,500,1000,2000,4000') 'Move retries must stop'
+        $delays.Clear()
+        $recover = $true
+        Move-PrivateCodex $stageDir $targetDir
+        Assert-True ($delays.Count -eq 1 -and [IO.Directory]::Exists($targetDir)) 'Move failed to recover'
+    }
+
+    $installer = [IO.File]::ReadAllText($installerPath)
+    Assert-True ([BitConverter]::ToString([IO.File]::ReadAllBytes($installerPath), 0, 3) -eq 'EF-BB-BF') 'Installer needs UTF-8 BOM for Windows PowerShell'
     Assert-True ($installer -notmatch 'Set-ExecutionPolicy|WindowStyle\s+Hidden') 'Persistent policy or hidden window'
     Assert-True ($installer.Contains('-NonInteractive -ExecutionPolicy Bypass -File')) 'Supervisor cannot start'
     & {
@@ -107,6 +177,17 @@ try {
             Assert-Rejected { Assert-ProjectRoots @($env:USERPROFILE) } 'dedicated project'
             Assert-Rejected { Assert-ProjectRoots @($sys) } 'dedicated project'
             Assert-Rejected { Assert-ProjectRoots @($project,$env:LOCALAPPDATA) } 'dedicated project'
+            Assert-ProjectRoots @($project)
+            $Language = 'zh-CN'
+            Assert-Rejected { Assert-ProjectRoots @('relative') } '绝对路径'
+            Assert-Rejected { Assert-ProjectRoots @([IO.Path]::GetPathRoot($base)) } '整个磁盘'
+            Assert-Rejected { Assert-ProjectRoots @($sys) } '系统目录'
+            Assert-Rejected { Assert-ProjectRoots @($project,$env:LOCALAPPDATA) } '应用数据目录'
+            Push-Location -LiteralPath $env:USERPROFILE
+            try {
+                $expected = [regex]::Escape($PWD.ProviderPath) + ".*用户主目录.*cd 'C:\\Projects\\MyApp'.*实际项目路径"
+                Assert-Rejected { Assert-ProjectRoots @($PWD.ProviderPath) } $expected
+            } finally { Pop-Location }
             Assert-ProjectRoots @($project)
         } finally {
             $env:USERPROFILE = $priorProfile
@@ -248,6 +329,8 @@ exit $testLoginExit
     Assert-True ($shortcutEvents.Count -eq 2 -and $shortcutEvents[0] -and !$shortcutEvents[1]) 'Startup actions failed'
     $Action = 'Install'
     $saved = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    Assert-True ([BitConverter]::ToString([IO.File]::ReadAllBytes($manager), 0, 3) -eq 'EF-BB-BF') 'Installed manager lost its UTF-8 BOM'
+    Assert-True ([BitConverter]::ToString([IO.File]::ReadAllBytes($configPath), 0, 3) -ne 'EF-BB-BF') 'Unexpected BOM in runner.json'
     Assert-True ($saved.roots.Count -eq 1 -and $saved.roots[0] -eq $PWD.ProviderPath) 'Missing project folder'
     Assert-True ((Get-PlainToken $saved.credential) -eq 'example:team') 'Credential round trip'
     Assert-True (![IO.File]::ReadAllText($configPath).Contains('example:team')) 'Token in plaintext'

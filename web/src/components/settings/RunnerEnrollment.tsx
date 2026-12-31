@@ -3,7 +3,7 @@ import type { RunnerEnrollment as RunnerEnrollmentResponse } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { CheckIcon, CopyIcon, PlusIcon } from '@/components/icons'
 import { safeCopyToClipboard } from '@/lib/clipboard'
-import { useTranslation } from '@/lib/use-translation'
+import { useTranslation, type I18nContextValue } from '@/lib/use-translation'
 
 function shellQuote(value: string): string {
     return `'${value.replaceAll("'", `'"'"'`)}'`
@@ -22,7 +22,7 @@ function installCommand(hubUrl: string, code?: string): string {
     return `bash -c ${shellQuote(steps)} hapi-install ${shellQuote(hubUrl)}${code ? ` ${shellQuote(code)}` : ''}`
 }
 
-function windowsInstallCommand(hubUrl: string, code?: string): string {
+function windowsInstallCommand(hubUrl: string, code: string | undefined, { locale, t }: I18nContextValue): string {
     const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
     const steps = [
         "$ErrorActionPreference = 'Stop'",
@@ -31,10 +31,10 @@ function windowsInstallCommand(hubUrl: string, code?: string): string {
         "$file = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid()).ToString() + '.ps1')",
         '$savedCode = $env:HAPI_ENROLLMENT_CODE',
         'try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file',
-        `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw 'Installer checksum mismatch. Refresh Devices and copy a new command.' }`,
+        `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw ${quote(t('settings.machines.enrollment.windowsChecksum'))} }`,
         `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
-        '& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder',
-        "if ($LASTEXITCODE) { throw 'HapiX setup failed' }",
+        `& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder -Language ${quote(locale)}`,
+        `if ($LASTEXITCODE) { throw ${quote(t('settings.machines.enrollment.windowsFailed'))} }`,
         '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
     ]
     return `& { ${steps.join('; ')} }`
@@ -61,7 +61,8 @@ export function RunnerEnrollment(props: {
     baseUrl: string
     createRunnerEnrollment?: () => Promise<RunnerEnrollmentResponse>
 }) {
-    const { t } = useTranslation()
+    const i18n = useTranslation()
+    const { t } = i18n
     const panelId = useId()
     const origin = allowedHubOrigin(props.baseUrl)
     const commandField = useRef<HTMLTextAreaElement>(null)
@@ -89,7 +90,6 @@ export function RunnerEnrollment(props: {
 
     async function prepare(copy: boolean, target: Platform = platform) {
         setPlatform(target)
-        const build = target === 'windows' ? windowsInstallCommand : installCommand
         setExpanded(true)
         setFeedback(null)
         setBusy(true)
@@ -99,14 +99,17 @@ export function RunnerEnrollment(props: {
                 setFeedback('insecureHub')
                 return
             }
+            const build = (code?: string) => target === 'windows'
+                ? windowsInstallCommand(origin, code, i18n)
+                : installCommand(origin, code)
             const scriptUrl = origin + (target === 'windows' ? '/install-hapi-runner.ps1' : '/install-hapi-runner.sh')
             const reusable = copy && feedback !== 'copied' && command?.scriptUrl === scriptUrl
                 && (command.expiresAt === undefined || command.expiresAt > Date.now()) ? command : null
             if (!reusable) setCommand(null)
 
             const next = reusable ?? (props.createRunnerEnrollment
-                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(origin, code), scriptUrl, expiresAt }))
-                : { text: build(origin), scriptUrl })
+                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(code), scriptUrl, expiresAt }))
+                : { text: build(), scriptUrl })
             const copying = copy ? safeCopyToClipboard(next instanceof Promise ? next.then(({ text }) => text) : next.text)
                 .then(() => 'copied' as const, () => 'copyFailed' as const) : null
 

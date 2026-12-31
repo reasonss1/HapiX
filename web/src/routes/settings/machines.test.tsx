@@ -189,6 +189,8 @@ describe('SettingsMachinesPage', () => {
         expect(command.value).toContain('https://hub.example.test')
         expect(command.value).toContain('-MaximumRedirection 0')
         expect(command.value).toContain('-ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder')
+        expect(command.value).toContain("-Language 'en'")
+        expect(command.value).toContain('HapiX setup failed')
         expect(command.value).not.toMatch(/Set-ExecutionPolicy|WindowStyle/i)
         expect(command.value).toContain('Get-FileHash')
         expect(command.value).toContain(__WINDOWS_INSTALLER_SHA256__)
@@ -205,6 +207,22 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }))
         await waitFor(() => expect(copyToClipboardMock).toHaveBeenLastCalledWith(expect.stringContaining('install-hapi-runner.sh')))
         expect(createRunnerEnrollmentMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('explains the workspace restriction and requests Chinese Windows setup errors', async () => {
+        window.localStorage.setItem('hapi-lang', 'zh-CN')
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+        fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }))
+        await screen.findByText('已复制安装命令。')
+        expect(screen.getByText(/Windows PowerShell/)).toHaveTextContent('C:\\Projects\\MyApp')
+        expect(screen.getByText(/Windows PowerShell/)).toHaveTextContent('用户主目录')
+        const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX 安装命令' })
+        expect(command.value).toContain("-Language 'zh-CN'")
+        expect(command.value).toContain('安装脚本校验失败')
+        expect(command.value).toContain('HapiX 安装未完成')
+        expect(command.value).not.toContain('HapiX setup failed')
+        expect(copyToClipboardMock).toHaveBeenCalledWith(command.value)
     })
 
     it('opens and collapses the Windows instructions without switching platforms', async () => {

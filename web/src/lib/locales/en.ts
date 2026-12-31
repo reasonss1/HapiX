@@ -1892,6 +1892,8 @@ export default {
   'settings.machines.enrollment.officialWindows': 'Official Windows x64 · v0.37.3 (ZIP) on GitHub',
   'settings.machines.enrollment.windowsNotice': 'The connection check tests network access without a token. The official ZIP is a separate download. The install command uses the Hub build. Get approval before using a managed device.',
   'settings.machines.enrollment.windows': 'Open Windows PowerShell in an approved project folder. Running the command grants the Hub access to this folder and installs Codex CLI if needed. Multiple folders require confirmation. The Runner uses a visible window. Sign-in startup is off by default. The Hub can browse projects, start sessions and receive selected history. Keep the install command private.',
+  'settings.machines.enrollment.windowsChecksum': 'Installer checksum mismatch. Refresh Devices and copy a new command.',
+  'settings.machines.enrollment.windowsFailed': 'HapiX setup failed. Follow the instructions above and try again.',
   'settings.machines.enrollment.copy': 'Copy install command',
   'settings.machines.enrollment.command': 'HapiX install command',
   'settings.machines.tools.autoUpgrade': 'Automatic Runner updates after all sessions close',

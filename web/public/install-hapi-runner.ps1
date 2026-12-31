@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
   Run from the workspace to enroll. Re-running Install adds that directory.
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\HAPI-Runner\runner.ps1" -Action Diagnose
@@ -11,7 +11,8 @@ param(
     [string]$Action = 'Install',
     [string]$HubUrl,
     [string]$ThreadId,
-    [switch]$ApproveCurrentFolder
+    [switch]$ApproveCurrentFolder,
+    [string]$Language = $PSUICulture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -187,26 +188,96 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 
+function Resume-CodexArchive([string]$Curl, [string]$Url, [string]$Archive, [int]$Timeout) {
+    # Ignore user curl config. No redirects, credentials or alternate registry.
+    $options = @('-q', '--proto', '=https', '--silent', '--fail', '--connect-timeout', '15',
+                 '--max-time', $Timeout, '--continue-at', '-', '--output', $Archive, '--write-out', '%{http_code}')
+    $status = & $Curl @options -- $Url
+    if ($LASTEXITCODE -ne 0 -or $status -notin '200','206') {
+        # A server or proxy that cannot resume needs a fresh file on the next attempt.
+        if ($LASTEXITCODE -eq 33 -or $status -eq '416') { [IO.File]::Delete($Archive) }
+        throw 'Codex transfer failed.'
+    }
+}
+
+function Get-PrivateCodexArchive([string]$Archive) {
+    $url = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    # Leave time to redeem the ten-minute enrollment code after the download.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $remaining = 480 - [int]$clock.Elapsed.TotalSeconds
+        if ($remaining -le 0) { break }
+        try {
+            if ($attempt -gt 1 -and [IO.File]::Exists($curl)) {
+                Resume-CodexArchive $curl $url $Archive $remaining
+            } else {
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Archive -TimeoutSec ([Math]::Min(300, $remaining)) -MaximumRedirection 0 -ErrorAction Stop
+            }
+        } catch {
+            $status = [int]$_.Exception.Response.StatusCode
+            if ($status -ge 400 -and $status -lt 500 -and $status -notin 408,429) { break }
+            if ($attempt -eq 3 -or $clock.Elapsed.TotalSeconds -ge 480) { break }
+            if ($Language -like 'zh*') { Write-Host "Codex 下载中断，正在重试（$($attempt + 1)/3）…" }
+            else { Write-Host "Codex download interrupted. Retrying ($($attempt + 1)/3)..." }
+            Start-Sleep -Seconds $attempt
+            continue
+        }
+        if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne 'a268036769577a16341c3adfa83671ad659d18e955f8293ef803ef8ada7774ed') {
+            if ($Language -like 'zh*') { throw 'Codex 安装包 SHA-256 校验失败，已停止安装。' }
+            throw 'Codex package checksum mismatch.'
+        }
+        return
+    }
+    if ($Language -like 'zh*') { throw '已连接中台，但无法从 registry.npmjs.org 下载 Codex。请检查网络和代理设置，再从设备页复制新的安装命令。' }
+    throw 'Codex download from registry.npmjs.org failed. Check your connection and proxy, then copy a fresh command from Devices.'
+}
+
+function Assert-CodexDestinationFree([string]$Destination) {
+    if ([IO.Directory]::Exists($Destination) -or [IO.File]::Exists($Destination)) {
+        if ($Language -like 'zh*') { throw "Codex 安装路径「$Destination」已存在，未覆盖。请检查该路径下的安装文件。" }
+        throw "Codex installation path already exists. Check $Destination. Nothing was overwritten."
+    }
+}
+
+function Move-PrivateCodex([string]$Stage, [string]$Destination) {
+    # Windows may still have an open handle on the extracted files. Keep the rename atomic.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($Stage, $Destination)
+            return
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { throw }
+            Assert-CodexDestinationFree $Destination
+            if ($attempt -ge 5) {
+                if ($Language -like 'zh*') { throw "Codex 已下载并校验，但无法移入「$Destination」。请检查文件占用和目录写入权限后重试。" }
+                throw "Could not move the verified Codex files into $Destination. Check for locked files and directory permissions."
+            }
+            Start-Sleep -Milliseconds (250 -shl $attempt)
+        }
+    }
+}
+
 function Install-PrivateCodex {
     $destination = Join-Path $root 'codex-0.180.0'
     $relative = 'package/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
     $exe = Join-Path $destination $relative
     if (![IO.File]::Exists($exe)) {
+        Assert-CodexDestinationFree $destination
         $stage = Join-Path $root ([guid]::NewGuid().ToString())
         $archive = "$stage.tgz"
         $null = [IO.Directory]::CreateDirectory($stage)
         try {
-            Write-Host 'Installing Codex CLI 0.180.0 for this Runner...'
-            $url = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive -TimeoutSec 300 -MaximumRedirection 0
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'a268036769577a16341c3adfa83671ad659d18e955f8293ef803ef8ada7774ed') {
-                throw 'Codex package checksum mismatch.'
-            }
+            if ($Language -like 'zh*') { Write-Host '正在从 registry.npmjs.org 下载 Codex CLI 0.180.0…' }
+            else { Write-Host 'Installing Codex CLI 0.180.0 for this Runner...' }
+            Get-PrivateCodexArchive $archive
             & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $archive -C $stage
             if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists((Join-Path $stage $relative))) {
+                if ($Language -like 'zh*') { throw 'Codex 安装包解压失败，请检查可用磁盘空间和目录写入权限。' }
                 throw 'Could not extract the Windows x64 Codex package.'
             }
-            [IO.Directory]::Move($stage, $destination)
+            Move-PrivateCodex $stage $destination
         } finally {
             Remove-Item -LiteralPath $archive,$stage -Force -Recurse -ErrorAction SilentlyContinue
         }
@@ -315,14 +386,27 @@ function Test-ConnectionToRunner([string]$Jwt, $Config) {
     return $false
 }
 
+function Stop-ProjectFolder([string]$Path, [string]$Chinese, [string]$English) {
+    if ($Language -notlike 'zh*') { throw $English }
+    $message = if ($Path) { "HapiX 无法共享「$Path」。$Chinese" } else { $Chinese }
+    if ($Action -eq 'Install' -and (!$Path -or $Path -eq $PWD.ProviderPath)) {
+        $message += " 请先切换到要共享的项目文件夹，再运行安装命令。例如 cd 'C:\Projects\MyApp'（请替换为实际项目路径）。"
+    }
+    throw $message
+}
+
 function Assert-ProjectRoots([string[]]$Paths) {
-    if (!$Paths -or !$Paths.Count) { throw 'At least one project directory is required.' }
+    if (!$Paths -or !$Paths.Count) {
+        Stop-ProjectFolder '' '请至少选择一个项目文件夹。' 'At least one project directory is required.'
+    }
     foreach ($path in $Paths) {
         if (!$path -or ![IO.Path]::IsPathRooted($path) -or $path.StartsWith('\\')) {
-            throw 'Use an absolute local project directory.'
+            Stop-ProjectFolder $path '请使用本机项目文件夹的绝对路径。' 'Use an absolute local project directory.'
         }
         $dir = Get-Item -LiteralPath $path -Force -ErrorAction Stop
-        if ($dir -isnot [IO.DirectoryInfo] -or !$dir.Parent) { throw 'Select a project directory, not a drive root.' }
+        if ($dir -isnot [IO.DirectoryInfo] -or !$dir.Parent) {
+            Stop-ProjectFolder $path '请选择具体的项目文件夹，不能共享整个磁盘。' 'Select a project directory, not a drive root.'
+        }
         $prefix = $dir.FullName.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
         foreach ($sensitive in @($env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData,
                                 $env:APPDATA, $env:LOCALAPPDATA, $env:CODEX_HOME, $root)) {
@@ -330,12 +414,12 @@ function Assert-ProjectRoots([string[]]$Paths) {
             $protected = [IO.Path]::GetFullPath($sensitive).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
             if ($protected.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
                 ($sensitive -ne $env:USERPROFILE -and $prefix.StartsWith($protected, [StringComparison]::OrdinalIgnoreCase))) {
-                throw 'Choose a dedicated project folder outside system and application data. Do not share your whole user profile.'
+                Stop-ProjectFolder $path '为保护个人数据，不能共享整个用户主目录、系统目录或应用数据目录。' 'Choose a dedicated project folder outside system and application data. Do not share your whole user profile.'
             }
         }
         for ($item = $dir; $item; $item = $item.Parent) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw 'Use the actual project directory. Junctions and symbolic links are not accepted as workspace roots.'
+                Stop-ProjectFolder $path '请使用实际项目路径，路径中不能包含目录联接或符号链接。' 'Use the actual project directory. Junctions and symbolic links are not accepted as workspace roots.'
             }
         }
     }
@@ -457,7 +541,9 @@ function Set-LoginShortcut([bool]$Enabled) {
 function Save-Atomic([string]$Path, [string]$Text) {
     $tmp = "$Path.$([guid]::NewGuid()).tmp"
     try {
-        [IO.File]::WriteAllText($tmp, $Text)
+        # Windows PowerShell 5.1 needs a UTF-8 BOM for Chinese script text. Keep JSON BOM-free.
+        $encoding = [Text.UTF8Encoding]::new($Path.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase))
+        [IO.File]::WriteAllText($tmp, $Text, $encoding)
         if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) }
         else { [IO.File]::Move($tmp, $Path) }
     } finally { [IO.File]::Delete($tmp) }
@@ -513,7 +599,9 @@ function Install-Runner($Previous) {
     $roots = @()
     if ($Previous) { $roots = @($Previous.roots) }
     if ($Action -eq 'Install') {
-        if ($PWD.Provider.Name -ne 'FileSystem') { throw 'Open PowerShell in a project folder.' }
+        if ($PWD.Provider.Name -ne 'FileSystem') {
+            Stop-ProjectFolder '' '请在本机项目文件夹中打开 PowerShell。' 'Open PowerShell in a project folder.'
+        }
         if ($roots -notcontains $PWD.ProviderPath) { $roots += $PWD.ProviderPath }
     }
     Assert-ProjectRoots $roots
