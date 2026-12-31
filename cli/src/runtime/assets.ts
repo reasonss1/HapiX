@@ -2,6 +2,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSy
 import { dirname, join } from 'node:path';
 import { arch, platform } from 'node:os';
 import * as tar from 'tar';
+import { withUtf8Bom } from '@hapi/protocol';
 import packageJson from '../../package.json';
 import type { EmbeddedAsset } from '#embedded-assets';
 import { isBunCompiled, runtimePath } from '@/projectPath';
@@ -20,7 +21,8 @@ async function copyAssetFile(asset: EmbeddedAsset, targetPath: string): Promise<
     ensureDirectory(dirname(targetPath));
     if (bunRuntime) {
         const data = await bunRuntime.file(asset.sourcePath).arrayBuffer();
-        writeFileSync(targetPath, Buffer.from(data));
+        const bytes = asset.relativePath === 'tools/runner-upgrade.ps1' ? withUtf8Bom(data) : Buffer.from(data);
+        writeFileSync(targetPath, bytes);
         return;
     }
 

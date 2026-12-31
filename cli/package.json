@@ -1,6 +1,6 @@
 {
   "name": "@twsxtd/hapi",
-  "version": "0.37.25",
+  "version": "0.37.26",
   "description": "HapiX CLI, Hub and Runner for self-hosted coding sessions",
   "author": "Kirill Dubovitskiy & weishu",
   "license": "AGPL-3.0-only",

@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs'
 import { serveStatic } from 'hono/bun'
 import { getConfiguration } from '../configuration'
 import { getSettingsFile, readSettings } from '../config/settings'
-import { FOLLOW_SESSION_REDIRECTS_HEADER, PROTOCOL_VERSION } from '@hapi/protocol'
+import { FOLLOW_SESSION_REDIRECTS_HEADER, PROTOCOL_VERSION, withUtf8Bom } from '@hapi/protocol'
 import { APP_VERSION } from '@hapi/protocol/buildInfo'
 import { buildGeminiLiveSetupMessage, QWEN_REALTIME_MODEL } from '@hapi/protocol/voice'
 import { getProviderEnvironment } from '../config/providerCredentials'
@@ -307,11 +307,11 @@ function isAssetsPath(path: string): boolean {
     return path === '/assets' || path.startsWith('/assets/')
 }
 
-function serveEmbeddedAsset(
+async function serveEmbeddedAsset(
     asset: EmbeddedWebAsset,
     method: string,
     options?: { spaFallback?: boolean }
-): Response {
+): Promise<Response> {
     const headers: Record<string, string> = {
         'Content-Type': asset.mimeType,
         ...getStaticCacheHeaders(asset.path, options)
@@ -321,9 +321,9 @@ function serveEmbeddedAsset(
         return new Response(null, { status: 200, headers })
     }
 
-    return new Response(Bun.file(asset.sourcePath), {
-        headers
-    })
+    const file = Bun.file(asset.sourcePath)
+    const body = asset.path === '/install-hapi-runner.ps1' ? withUtf8Bom(await file.arrayBuffer()) : file
+    return new Response(body, { headers })
 }
 
 type TodoService = { start(): void; stop(): void }

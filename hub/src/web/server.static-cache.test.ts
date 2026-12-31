@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'bun:test'
+import { withUtf8Bom } from '@hapi/protocol'
 import { getStaticCacheHeaders } from './server'
+
+it('restores the exact Windows installer bytes with or without an embedded BOM', async () => {
+    const original = await Bun.file(new URL('../../../web/public/install-hapi-runner.ps1', import.meta.url)).arrayBuffer()
+    const bytes = new Uint8Array(original)
+    expect(Array.from(bytes.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf])
+    expect(withUtf8Bom(original)).toEqual(bytes)
+    expect(withUtf8Bom(original.slice(3))).toEqual(bytes)
+})
 
 describe('getStaticCacheHeaders', () => {
     it('caches content-hashed /assets/ bundles immutably for a year', () => {
