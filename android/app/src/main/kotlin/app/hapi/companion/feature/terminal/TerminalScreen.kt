@@ -1,6 +1,15 @@
 package app.hapi.companion.feature.terminal
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +76,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.ui.theme.ReadingColumn
 import app.hapi.companion.ui.theme.hapi
 
@@ -96,6 +105,8 @@ internal fun TerminalScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -112,6 +123,7 @@ internal fun TerminalScreen(
                 TerminalInputArea(
                     state = state,
                     onWrite = viewModel::write,
+                    focus = focus,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
@@ -130,7 +142,11 @@ internal fun TerminalScreen(
                 TerminalGrid(
                     state = state,
                     onGridMeasured = viewModel::onGridMeasured,
-                    modifier = Modifier
+                    modifier = Modifier.pointerInput(state.status, state.session.active) {
+                        if (state.status == TerminalStatus.Connected && state.session.active) {
+                            detectTapGestures(onTap = { focus.requestFocus(); keyboard?.show() })
+                        }
+                    }
                         .fillMaxWidth()
                         .weight(1f),
                 )
@@ -154,9 +170,7 @@ private fun TerminalTopBar(
 ) {
     TopAppBar(
         navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.chat_back))
-            }
+            PageBackButton(onBack, R.string.chat_back)
         },
         title = {
             Column {
@@ -468,9 +482,10 @@ private const val INPUT_MODE_COMMAND = "command"
 private const val INPUT_MODE_DIRECT = "direct"
 
 @Composable
-private fun TerminalInputArea(
+internal fun TerminalInputArea(
     state: TerminalUiState,
     onWrite: (String) -> Unit,
+    focus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val inputEnabled = state.session.active && state.status == TerminalStatus.Connected
@@ -504,139 +519,139 @@ private fun TerminalInputArea(
         typeState.syncAfterDispatch(modified, typed = typed)
     }
 
-    fun submitCommand() {
-        if (!inputEnabled || commandDraft.trim().isEmpty()) return
+    val direct = inputMode == INPUT_MODE_DIRECT
+    val clipboard = LocalClipboardManager.current
+    var expanded by remember { mutableStateOf(false) }
+    var review by remember(inputEnabled, inputMode) { mutableStateOf<String?>(null) }
+    LaunchedEffect(inputEnabled) {
+        if (!inputEnabled) resetModifiers()
+    }
+
+    fun sendDraft() {
         onWrite(buildTerminalCommandSequence(commandDraft))
         commandDraft = ""
         resetModifiers()
     }
 
-    Column(
-        modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SegmentedRow(
-            options = listOf(
-                INPUT_MODE_COMMAND to stringResource(R.string.terminal_input_mode_command),
-                INPUT_MODE_DIRECT to stringResource(R.string.terminal_input_mode_direct),
-            ),
-            selected = inputMode,
-            onSelect = {
-                inputMode = it
-                resetModifiers()
-            },
-            rowLabel = stringResource(R.string.terminal_input_mode),
-        )
-        if (inputMode == INPUT_MODE_COMMAND) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = commandDraft,
-                    onValueChange = { commandDraft = it },
-                    placeholder = { Text(stringResource(R.string.terminal_command_placeholder)) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp),
-                    enabled = inputEnabled,
-                    singleLine = false,
-                    maxLines = 3,
-                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submitCommand() }),
-                )
-                IconButton(
-                    onClick = { submitCommand() },
-                    enabled = inputEnabled && commandDraft.trim().isNotEmpty(),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = stringResource(R.string.terminal_command_run),
+    fun submitCommand() {
+        if (!inputEnabled || commandDraft.isBlank()) return
+        if (needsTerminalReview(commandDraft)) review = commandDraft else sendDraft()
+    }
+
+    fun toggle(key: String) {
+        ctrlActive = key == MODIFIER_CTRL && !ctrlActive
+        altActive = key == MODIFIER_ALT && !altActive
+    }
+
+    fun press(key: QuickInput) {
+        val text = key.sequence ?: return
+        if (!direct && text == "\n") commandDraft += text else dispatch(text)
+    }
+
+    review?.let { text ->
+        ReviewInput(text, cancel = { review = null }) {
+            review = null
+            if (inputEnabled) {
+                if (direct) dispatch(text) else if (text == commandDraft) sendDraft()
+            }
+        }
+    }
+
+    Column(modifier = modifier.padding(vertical = 4.dp)) {
+        if (expanded) {
+            Column(Modifier.heightIn(max = 164.dp).verticalScroll(rememberScrollState())) {
+                if (direct) {
+                    SegmentedRow(
+                        options = DIRECT_KEY_PAGE_IDS.map { it to stringResource(directPageLabel(it)) },
+                        selected = directPage, onSelect = { directPage = it },
+                        rowLabel = stringResource(R.string.terminal_direct_pages),
+                    )
+                    QuickKeyGrid(
+                        inputs = DIRECT_KEY_PAGES[directPage].orEmpty(), enabled = inputEnabled,
+                        ctrlActive = ctrlActive, altActive = altActive,
+                        rowLabel = stringResource(R.string.terminal_direct_pages),
+                        onPress = ::press, onToggleModifier = ::toggle,
+                    )
+                } else {
+                    QuickKeyGrid(
+                        inputs = BASIC_COMMANDS, enabled = inputEnabled, ctrlActive = false, altActive = false,
+                        rowLabel = stringResource(R.string.terminal_command_shortcuts),
+                        onPress = { key ->
+                            key.sequence?.let { commandDraft += it }
+                            expanded = false
+                            focus.requestFocus()
+                        },
+                        onToggleModifier = {},
                     )
                 }
             }
-            QuickKeyGrid(
-                inputs = BASIC_COMMANDS,
-                enabled = inputEnabled,
-                ctrlActive = false,
-                altActive = false,
-                rowLabel = stringResource(R.string.terminal_command_shortcuts),
-                // Command templates fill the box (web handleCommandTemplate);
-                // the trailing space in `cd ` survives verbatim.
-                onPress = { input -> input.sequence?.let { commandDraft = it } },
-                onToggleModifier = {},
-            )
-            QuickKeyGrid(
-                inputs = COMMAND_MODE_KEYS,
-                enabled = inputEnabled,
-                ctrlActive = false,
-                altActive = false,
-                rowLabel = stringResource(R.string.terminal_command_input_label),
-                onPress = { input ->
-                    // Android-only ⏎ key: insert an explicit newline into the
-                    // draft (sent as CR by buildTerminalCommandSequence).
-                    when (input.sequence) {
-                        "\n" -> commandDraft += "\n"
-                        else -> input.sequence?.let { dispatch(it) }
-                    }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Show the current mode explicitly. Never switch to raw input on a grid tap.
+            TextButton(
+                modifier = Modifier.testTag("terminal-mode"),
+                onClick = {
+                    inputMode = if (direct) INPUT_MODE_COMMAND else INPUT_MODE_DIRECT
+                    expanded = false
+                    resetModifiers()
                 },
-                onToggleModifier = {},
-            )
-        } else {
-            val clipboard = LocalClipboardManager.current
-            val pasteLabel = stringResource(R.string.terminal_paste)
-            // The IME/hardware-key target of Direct mode: everything typed
-            // here goes straight to the PTY (the terminal echoes); the field
-            // keeps the typed line so the soft keyboard's Backspace has
-            // something to delete (see TerminalTypeField).
-            TerminalTypeField(
-                state = typeState,
-                dispatch = { dispatch(it, typed = true) },
-                enabled = inputEnabled,
-                label = stringResource(R.string.terminal_direct_type_input),
-                placeholder = stringResource(R.string.terminal_direct_type_placeholder),
-            )
-            SegmentedRow(
-                options = DIRECT_KEY_PAGE_IDS.map { page -> page to stringResource(directPageLabel(page)) },
-                selected = directPage,
-                onSelect = { directPage = it },
-                rowLabel = stringResource(R.string.terminal_direct_pages),
-            )
-            QuickKeyGrid(
-                inputs = DIRECT_KEY_PAGES[directPage].orEmpty(),
-                enabled = inputEnabled,
-                ctrlActive = ctrlActive,
-                altActive = altActive,
-                rowLabel = stringResource(R.string.terminal_direct_pages),
-                onPress = { input -> input.sequence?.let { dispatch(it) } },
-                onToggleModifier = { modifier ->
-                    if (!inputEnabled) return@QuickKeyGrid
-                    // Web toggleModifier: enabling one clears the other.
-                    if (modifier == MODIFIER_CTRL) {
-                        ctrlActive = !ctrlActive
-                        altActive = false
-                    } else {
-                        altActive = !altActive
-                        ctrlActive = false
+                contentPadding = PaddingValues(4.dp),
+            ) {
+                Text(stringResource(if (direct) R.string.terminal_input_mode_direct else R.string.terminal_input_mode_command) + " ⇄")
+            }
+            if (direct) {
+                TerminalTypeField(
+                    state = typeState, dispatch = { dispatch(it, typed = true) }, enabled = inputEnabled,
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    label = stringResource(R.string.terminal_direct_type_input),
+                    placeholder = stringResource(R.string.terminal_direct_type_placeholder),
+                )
+            } else {
+                OutlinedTextField(
+                    value = commandDraft, onValueChange = { commandDraft = it },
+                    placeholder = { Text(stringResource(R.string.terminal_command_placeholder), maxLines = 1) },
+                    modifier = Modifier.weight(1f).focusRequester(focus).testTag("terminal-draft"),
+                    enabled = inputEnabled, maxLines = 3,
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrect = false),
+                    keyboardActions = KeyboardActions(onSend = { submitCommand() }),
+                )
+                IconButton(
+                    onClick = ::submitCommand, enabled = inputEnabled && commandDraft.isNotBlank(),
+                    modifier = Modifier.testTag("terminal-send"),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.terminal_command_run))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val keys = if (direct) terminalFavorites else COMMAND_MODE_KEYS
+                keys.forEach { key ->
+                    QuickKeyButton(
+                        input = key, enabled = inputEnabled,
+                        active = (ctrlActive && key.modifier == MODIFIER_CTRL) || (altActive && key.modifier == MODIFIER_ALT),
+                        onPress = ::press, onToggleModifier = ::toggle,
+                    )
+                }
+                TextButton(enabled = inputEnabled, onClick = {
+                    val text = clipboard.getText()?.text.orEmpty()
+                    if (text.isNotEmpty()) {
+                        resetModifiers()
+                        when {
+                            !direct -> commandDraft += text
+                            needsTerminalReview(text) -> review = text
+                            else -> dispatch(text)
+                        }
                     }
-                },
-                leading = if (directPage == "control") {
-                    {
-                        OutlinedButton(
-                            onClick = {
-                                val text = clipboard.getText()?.text
-                                // Raw paste, no bracketed-paste wrapping (web parity).
-                                if (!text.isNullOrEmpty()) dispatch(text)
-                            },
-                            enabled = inputEnabled,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 36.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text(pasteLabel) }
-                    }
-                } else {
-                    null
-                },
-            )
+                }) { Text(stringResource(R.string.terminal_paste)) }
+            }
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("terminal-more")) {
+                Text(stringResource(if (expanded) R.string.terminal_collapse else R.string.terminal_expand))
+            }
         }
     }
 }

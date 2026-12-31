@@ -40,8 +40,8 @@ internal fun machineFilterLabel(filter: MachineFilterUi): String = when {
  * One compact sheet for every list view choice (web "Sort and filter", iOS
  * filter menu): each multi-way choice is a single "label … value ▾" row that
  * opens a menu, booleans are switches, so the whole sheet fits without
- * scrolling. Filters (machine, dates, status, unread) are transient; sort and
- * Active first persist. Choices apply immediately; Reset clears filters only.
+ * scrolling. Show, grouping and sorting persist. Reset restores Active only
+ * and clears the temporary machine, date and unread filters.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

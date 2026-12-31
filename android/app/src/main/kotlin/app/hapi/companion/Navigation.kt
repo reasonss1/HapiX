@@ -26,7 +26,6 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
@@ -81,6 +80,8 @@ import app.hapi.companion.feature.scratchlist.ContentResolverAttachmentImporter
 import app.hapi.companion.feature.scratchlist.ScratchlistMedia
 import app.hapi.companion.feature.scratchlist.ScratchlistScreen
 import app.hapi.companion.feature.scratchlist.ScratchlistViewModel
+import app.hapi.companion.feature.workbench.WorkbenchScreen
+import app.hapi.companion.feature.workbench.rememberKnowledgeDialog
 import app.hapi.companion.feature.sessions.ApiSessionExportFetcher
 import app.hapi.companion.feature.sessions.InMemorySessionListOrderStore
 import app.hapi.companion.feature.sessions.SessionExportSupport
@@ -116,7 +117,6 @@ import app.hapi.data.HubSession
 import app.hapi.data.auth.AuthTerminalReason
 import app.hapi.data.sse.SseSubscriptionKey
 import app.hapi.protocol.wire.PasskeySummary
-import app.hapi.protocol.wire.SessionListOrder
 import kotlinx.serialization.json.JsonObject
 import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -135,6 +135,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 object Routes {
     const val HOME = "home"
+    const val WORKBENCH = "workbench"
     const val SHARE = "share/{requestId}"
     fun share(requestId: String) = "share/$requestId"
 
@@ -408,7 +409,7 @@ fun HapiNavigation() {
         )
     }
 
-    NavHost(navController = navController, startDestination = startDestination) {
+    HapiNavHost(navController = navController, startDestination = startDestination) {
         composable(Routes.SHARE, arguments = listOf(navArgument("requestId") { type = NavType.StringType })) { entry ->
             val batch = shares.find { it.id == entry.arguments?.getString("requestId") } ?: return@composable
             val hubGraph = activeHubGraph?.takeIf { it.hubUrl == registryState.activeHubUrl } ?: return@composable
@@ -454,6 +455,9 @@ fun HapiNavigation() {
                     PreviewUpdateHost(hubGraph, automatic = true)
                 }
                 HomeScreen(
+                    onWorkbench = { navController.navigate(Routes.WORKBENCH) },
+                    onDevices = { navController.navigate(Routes.SETTINGS_MACHINES) },
+                    onKnowledge = rememberKnowledgeDialog(hubGraph),
                     viewModel = holder.forHub(hubGraph, graph.sessionListOrderPrefs),
                     activeHubUrl = activeHubUrl,
                     pairedHubs = registryState.hubs,
@@ -473,6 +477,16 @@ fun HapiNavigation() {
                     },
                 )
             }
+        }
+
+        composable(Routes.WORKBENCH) {
+            val hubGraph = activeHubGraph ?: return@composable
+            WorkbenchScreen(
+                hub = hubGraph,
+                back = { navController.popBackStack() },
+                open = { navController.navigate(Routes.chat(it)) },
+                devices = { navController.navigate(Routes.SETTINGS_MACHINES) },
+            )
         }
 
         composable(Routes.SETTINGS) {
@@ -619,6 +633,7 @@ fun HapiNavigation() {
             } } }
             BackHandler(enabled = assignedShare != null, onBack = closeChat)
             ChatHost(
+                onKnowledge = rememberKnowledgeDialog(hubGraph),
                 viewModel = holder.viewModel,
                 media = remember(hubGraph, sessionId, appContext) {
                     ChatMedia(
@@ -945,6 +960,9 @@ fun HapiNavigation() {
 
                 PairingScreen(
                     state = state,
+                    onBack = if (registryState.activeHubUrl != null && navController.previousBackStackEntry != null) {
+                        { navController.popBackStack() }
+                    } else null,
                     prefill = prefill,
                     notice = notice ?: pendingShare?.let { stringResource(R.string.share_pair_first) },
                     onDismissNotice = {
@@ -1062,7 +1080,7 @@ private class ShareViewModelHolder : ViewModel() {
             SessionListViewModel(
                 hub.sessionStore, hub.machineStore, hub.lastSeenStore, nextScope, hub.hubUrl,
                 // The picker keeps the base order, not Home's sort preference.
-                orderStore = InMemorySessionListOrderStore(SessionListOrder.Base),
+                orderStore = InMemorySessionListOrderStore.forSharePicker(),
             ),
             ShareTargetController(gateway, nextScope),
             ShareAnalysis(hub.hubUrl, HubArticleGateway(hub.session.api), app.shareInbox, nextScope, directoryError,

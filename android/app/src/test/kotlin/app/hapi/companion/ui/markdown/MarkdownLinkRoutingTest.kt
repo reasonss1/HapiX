@@ -23,6 +23,19 @@ import org.commonmark.node.Node
  */
 class MarkdownLinkRoutingTest {
 
+    @Test fun generatedDocumentsResolveWithinWorkspace() {
+        for (name in listOf("report.xlsx", "report.PDF", "index.htm", "photo.png", "report.html")) {
+            assertEquals(listOf("hapi-file:" + name), linkTags(render("[output](" + name + ")")))
+        }
+        assertEquals("report 2.xlsx", localAttachmentLink("report%202.xlsx", "/repo"))
+        assertEquals("/repo/page.html", localAttachmentLink("sandbox:/repo/page.html", "/repo"))
+        assertEquals(null, localAttachmentLink("sandbox:/repo2/page.html", "/repo"))
+        assertEquals(null, localAttachmentLink("sandbox:/repo/%2e%2e/private.pdf", "/repo"))
+        assertEquals(null, localAttachmentLink("https://example.org/page.html", "/repo"))
+        assertEquals(null, localAttachmentLink("/repo/page.html", null))
+    }
+
+
     private val events = mutableListOf<String>()
     private val handler = object : MarkdownLinkHandler {
         override fun onFilePath(path: String, line: Int?) {

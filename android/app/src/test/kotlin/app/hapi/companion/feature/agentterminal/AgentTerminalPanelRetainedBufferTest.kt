@@ -284,7 +284,8 @@ class AgentTerminalPanelRetainedBufferTest {
         const val SESSION_ID = "sess-panel"
         const val TIMEOUT_MS = 10_000L
         // values/strings.xml (the test runs under en).
-        const val HIDE = "Hide"
+        val HIDE get() = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getString(app.hapi.companion.R.string.agent_terminal_hide)
     }
 }
 

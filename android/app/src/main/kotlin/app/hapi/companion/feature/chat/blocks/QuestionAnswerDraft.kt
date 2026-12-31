@@ -15,6 +15,14 @@ import app.hapi.companion.feature.chat.permissions.requestUserInputAnswerValues
 import app.hapi.protocol.chat.ChatToolCall
 import app.hapi.protocol.chat.ToolState
 import app.hapi.protocol.chat.isRequestUserInputToolName
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+// Only an explicit JSON boolean false makes the whole request dismissible.
+// Optional fields and a string "false" do not carry this meaning.
+private fun ChatToolCall.isNonBlockingQuestion() =
+    isRequestUserInputToolName(toolPresentationName(name)) &&
+        (input as? JsonObject)?.get("isBlocking") == JsonPrimitive(false)
 
 /**
  * Presentation adapter only (iOS `QuestionAnswerForm` twin). The existing
@@ -92,6 +100,8 @@ internal class QuestionAnswerForm(tool: ChatToolCall) {
     private val requestParsed = if (isRequestUserInputToolName(toolPresentationName(tool.name))) {
         parseRequestUserInput(tool.input)
     } else null
+
+    val canDismiss = tool.isNonBlockingQuestion()
 
     init {
         val name = toolPresentationName(tool.name)
@@ -240,6 +250,7 @@ internal enum class QuestionCardState {
             return when {
                 isCursorAskQuestionToolName(toolPresentationName(tool.name)) && status == "denied" && tool.permission?.reason == "Skipped" -> Skipped
                 tool.state == ToolState.ERROR -> Failed
+                status == "canceled" && tool.permission?.decision == "denied" && tool.isNonBlockingQuestion() -> Skipped
                 status == "denied" || status == "canceled" -> Canceled
                 details.hasAnswers -> Answered
                 override == PermissionRowOverride.AlreadyHandled -> Handled

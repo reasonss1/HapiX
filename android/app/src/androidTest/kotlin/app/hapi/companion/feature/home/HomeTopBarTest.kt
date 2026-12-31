@@ -49,7 +49,6 @@ class HomeTopBarTest {
                             hasActiveFilters = filtered.value,
                             searchExpanded = searching.value,
                             searchQuery = query.value,
-                            onOpenSearch = { searching.value = true },
                             onSearchQueryChange = { query.value = it },
                             onCloseSearch = { searching.value = false; query.value = "" },
                             onOpenFilters = { actions += "filters" },
@@ -93,8 +92,10 @@ class HomeTopBarTest {
                     .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
                 compose.onNodeWithContentDescription(label(R.string.sessions_filters)).assertIsDisplayed()
                     .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-                compose.onNodeWithContentDescription(label(R.string.sessions_search_open)).assertIsDisplayed()
-                    .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+                compose.onNodeWithContentDescription(label(R.string.sessions_search_open)).assertDoesNotExist()
+                val hubs = compose.onNodeWithContentDescription(label(R.string.home_hub_menu)).getUnclippedBoundsInRoot()
+                val filter = compose.onNodeWithContentDescription(label(R.string.sessions_filters)).getUnclippedBoundsInRoot()
+                check(hubs.left >= filter.right && filter.left >= title.right)
             }
         }
     }
@@ -127,7 +128,7 @@ class HomeTopBarTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_filters_active)))
         compose.runOnIdle { filtered.value = false }
         compose.onNodeWithContentDescription(label(R.string.sessions_filters)).assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_filter_all)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_view_status_active)))
         val title = compose.onNodeWithText(label(R.string.sessions_section_sessions)).getUnclippedBoundsInRoot()
         assertEquals(160f, (title.left.value + title.right.value) / 2, 1f)
     }
@@ -135,7 +136,7 @@ class HomeTopBarTest {
     @Test fun searchReplacesTheWholeToolbarAndClosesEvenWithAnEmptyQuery() {
         mount()
         val normalBounds = compose.onNodeWithTag("home-bar").getUnclippedBoundsInRoot()
-        compose.onNodeWithContentDescription(label(R.string.sessions_search_open)).performClick()
+        compose.runOnIdle { searching.value = true }
         compose.onNodeWithTag("home-search-input").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithText(label(R.string.sessions_section_sessions)).assertDoesNotExist()
         compose.onNodeWithContentDescription(label(R.string.home_hub_menu)).assertDoesNotExist()

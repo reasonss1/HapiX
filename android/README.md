@@ -20,11 +20,15 @@ namespace. Settings → Usage shows session totals and CLI account quotas report
 by online runners. See the [native app guide](../docs/guide/native-apps.md) for platform
 differences, pairing and features currently available through the web.
 
-- **Topics and projects:** the bottom bar switches between a flat topic
-  list and collapsible folders and includes a new-topic shortcut. The choice
-  persists. Pinned rows display their pin scope. Horizontal swipes have no
-  session actions. Tap **…** or long press to open the action sheet.
-  Archiving requires a second confirmation naming the topic. Delete requires
+- **Topics and projects** share one view switch to the right of the
+  new-topic button. It shows the current view. Tap to alternate between
+  a flat list and collapsible folders. The choice persists. The leftmost
+  search button opens a full-width text field. Close it to return to the
+  previous view with its filters intact. A small pin above the row menu is tilted for project pins and
+  upright for global pins. Screen readers announce the scope. Swipe left on an eligible topic and release to open the
+  same archive confirmation as the action sheet. A short drag, swipe back,
+  or swipe to the right leaves the topic alone. Tap **…** or long press for
+  the full action sheet. Archiving requires confirmation naming the topic. Delete requires
   an inactive session. The sheet follows the web `SessionActionMenu`: a live session offers
   Archive, a disconnected one Reopen and Delete (never Delete while live). It
   also has **Copy reference**, the same `@session` prose the composer inserts,
@@ -35,6 +39,29 @@ differences, pairing and features currently available through the web.
   on list entry and re-probed after a failed probe. Resume or
   Reopen can return another session ID: seed its window, move the draft and
   replace navigation with the returned ID.
+- **Page navigation** slides the next screen in from the right as the previous
+  one drifts left. Back reverses this motion. The chat detail stack follows the
+  same transition. Motion uses the system animation duration scale.
+- **Home and Desk** use the live session feed. Returning to Home or reconnecting
+  refreshes silently. Pulling down scrolls the list. Desk collects outstanding
+  requests, model errors, active jobs and dedicated article topics. The Devices
+  shortcut opens the existing machine screen. Only opening the To Do tab queries
+  its read-only lists, tasks, checklists, results and linked conversations.
+- **Save to Xiaomaque** in the topic and chat menus shows the Hub-authorized
+  destinations. Review the library and project before confirming. The Hub runs
+  Codex to organize the redacted conversation into notes, using model quota.
+  The topic stays open. Reopening the dialog reads the latest receipt.
+- **Documents** open from generated attachments and workspace links. HTML and
+  HTM default to a zoomable offline preview up to 4 MiB with a source toggle.
+  Inline CSS and embedded data images render. Scripts, forms, file access,
+  navigation and network loads are blocked. PDF, spreadsheets and Office files
+  can open in an installed reader with read access to one cached file. The
+  system file picker can save a copy. Tap an image to zoom.
+- **Terminal** starts with a command draft. Tap the output to focus the
+  keyboard. The mode switch enables direct typing for interactive programs.
+  A horizontal key row keeps frequent controls close to the keyboard. More
+  reveals draft templates or grouped raw keys. Review multiline and control
+  text before sending it. The agent panel keeps its existing access checks.
 - **Composer:** optimistic send, queue/steer where supported, drafts and
   attachments uploaded on selection. Slash suggestions combine session
   metadata and the slash-command RPC. Type `$` in a chat draft to browse the
@@ -50,7 +77,7 @@ differences, pairing and features currently available through the web.
   groups these folders under Articles. Only **Start analysis** creates a
   read-only Codex topic and sends the original text with the question.
   An interrupted send can be checked and retried in the same topic using
-  the same message ID. The client does not fetch article bodies or save notes.
+  the same message ID. Sharing alone does not fetch article bodies or write to a library.
   **Add to an existing draft** preserves the previous manual-send flow.
   Shares with files use that flow directly. Stopped sessions require explicit
   restore before upload.
@@ -279,8 +306,14 @@ The preview checks the active Hub when Home resumes. A successful check
 suppresses additional automatic checks for six hours. Remind me later
 defers automatic checks for 24 hours. Settings → General → About → Check for
 updates always works on demand. No background push service is required.
-Only preview builds declare Android's package-install permission. The system
-still controls approval. Earlier builds require one manual upgrade.
+Preview builds show install access under Settings → General → About.
+Before downloading, the app checks whether Android allows installs from
+HapiX. Users can open the per-app setting or the list of install sources.
+Android controls the permission and confirms each installation.
+Returning from settings refreshes the manifest. An interrupted installation
+can reuse the current download after checking its size, SHA-256, package,
+version and signer. App recreation never restores installation consent.
+Versions before 0.37.30 require one manual upgrade.
 
 The Hub serves the manifest at `GET /api/android-updates/preview` and its
 current package at `GET /api/android-updates/preview/<sha256>`. Both use
@@ -476,6 +509,13 @@ answers and notes are also shown in question details.
 historical results; live permission answers take precedence. Answered cards
 avoid duplicate results, but retain errors and the full input/result/answers
 under **Source**. Pending questions are answered in the conversation.
+A bar above the composer lists live input requests even if the original
+message is outside the loaded history. Tap it to review the current item
+and step between requests. Closing the sheet preserves each draft until
+the request is settled or the screen is discarded.
+For a `request_user_input` with `isBlocking: false`, **Dismiss** skips that
+follow-up without sending a draft or interrupting the running task. Required
+prompts and permission approvals keep their own controls.
 
 Tool inputs/outputs display one part at a time, up to 20,000 Unicode graphemes
 or 400 source lines. Previous/Next replace the mounted part; visited parts do
@@ -509,7 +549,7 @@ on a glyph-hugging chip; captions 12sp/16sp; headings 24/20/18/17sp semibold.
 Markdown blocks are 12dp apart, 24dp before a heading and 8dp after one; list
 items 8dp. Transcript rows use iOS `TranscriptRowRole` gaps (8dp between tools
 or between user prompts, 24dp before and 16dp after a user turn, otherwise
-12dp). Content and composer share a centered 720dp reading column with 16dp
+12dp). Content and composer share a centered 720dp reading column with 22dp
 minimum side margins. Bubble widths use actual container constraints,
 including split-screen; Android font scaling remains enabled.
 
@@ -546,11 +586,11 @@ events. Default-network/interface/route changes wake reconnect immediately,
 preserving replay cursors; background retries defer until foreground. A local
 hub route does not need Android's internet-validation capability.
 
-Home centers the Sessions title between a **Hubs and settings** icon and a
-**Sort & filter** icon, keeping the new-session FAB. The hub menu is the only entry
-for switching/adding hubs, app settings and sign-out; the active hub is checked.
-The icon carries a dot for any applied filter or a non-default order and opens
-one Material 3 sheet: under **Filter**, single "label · value" rows for **Machines** (two or
+Home groups **Sort & filter** and **Hubs and settings** at the top right.
+The server icon opens the hub menu for switching or pairing hubs, app
+settings and sign-out. The active hub is checked. The filter icon carries
+a dot for any applied filter or a non-default order and opens
+one Material 3 sheet. Under **Filter**, single "label · value" rows for **Machines** (two or
 more machines; a menu with per-machine session counts), **Activity dates**
 (opens the range picker) and **Show** all / active only / archived only, plus an
 **Unread only** switch; under **Sort**, **Sort by** last message (default) or
@@ -560,13 +600,22 @@ app-wide in `hapi_prefs`. Home groups sessions by project folder and machine;
 worktrees share their repository folder. Tap a folder to fold all its sessions.
 Global pins stay above folders; project pins stay inside. Search keeps its flat
 relevance ranking. Turn off **Group by project folder** for the original flat
-layout. The layout preference persists across launches. **Reset** and **Done** sit in the sheet header. Status and unread
-filters keep the open session listed; search ranks by relevance with the base
-order as tie-break, as on web. Machine choices come from all sessions, including historical
+layout. The layout preference persists across launches. **Show** defaults to
+**Active only** on first use and when upgrading from versions without a saved
+choice. The device remembers subsequent changes to **Show** across launches
+and in-place upgrades. Uninstalling or clearing application data can remove
+these preferences. Previously opened and pinned rows follow the same visibility
+setting. Search ranks by relevance with the base order as tie-break. Machine choices come from all sessions, including historical
 machines; names/IDs determine ordering, never counts. Duplicate names include
-IDs; unnamed and unknown machines are labeled. **Reset** clears the filters (not
-the order); filters are transient per home/hub and cleared when no longer valid.
-The share picker reuses the list model with the base order.
+IDs. Unnamed and unknown machines are labeled. **Reset** restores **Active only**
+and clears temporary machine, date and unread filters. Sort and grouping remain
+unchanged. The share picker shows all targets using the base order.
+
+Nested screens slide in from the right. The upper-left arrow and system
+Back return through the same screen history. In a chat, use the gear beside
+the attachment button to change session settings such as model and reasoning
+effort. The same gear is available with an empty field or an unsent draft.
+On narrow screens the tools scroll horizontally and Send stays in place.
 
 A session with an unresolved model error shows it in the list and as a banner
 in chat. **Dismiss** acknowledges it; on an active, idle Cursor session **Bridge

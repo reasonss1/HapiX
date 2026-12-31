@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.isFinite
 import java.io.FileNotFoundException
 import kotlin.math.ceil
 import app.hapi.companion.R
+import app.hapi.companion.feature.files.documentMime
 import app.hapi.companion.feature.chat.ChatMedia
 import app.hapi.companion.ui.theme.hapi
 import app.hapi.protocol.markdown.HrefPolicy
@@ -577,4 +578,15 @@ internal fun InlineMarkdownImage(
             }
         }
     }
+}
+
+/** Explicit document links use the same decoded, workspace-bounded path as inline images.
+ * A sandbox prefix alone never grants access to an absolute path outside the session. */
+internal fun localAttachmentLink(destination: String, workspace: String?): String? {
+    val raw = destination.removePrefix("sandbox:").takeIf {
+        !destination.startsWith("sandbox:") || it.startsWith("/")
+    } ?: return null
+    val path = (resolveMarkdownImageSrc(raw, workspace) as? MarkdownImageSrc.SessionFile)?.path ?: return null
+    if (path.any { it.isISOControl() } || (documentMime(path) == null && markdownImageMimeType(path) == null)) return null
+    return path
 }

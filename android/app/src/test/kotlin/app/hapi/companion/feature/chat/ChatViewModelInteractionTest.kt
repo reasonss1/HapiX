@@ -35,6 +35,7 @@ import app.hapi.data.store.StoreSyncTargets
 import app.hapi.protocol.catalog.PermissionMode
 import app.hapi.protocol.window.MessageStatus
 import app.hapi.protocol.wire.AgentState
+import app.hapi.protocol.wire.AgentStateCompletedRequest
 import app.hapi.protocol.wire.AgentStateRequest
 import app.hapi.protocol.wire.ApprovePermissionRequest
 import app.hapi.protocol.wire.CancelMessageResponse
@@ -1737,6 +1738,69 @@ class ChatViewModelInteractionTest {
             approvedBodies(harness),
         )
         assertEquals(listOf("r-abort" to "abort"), harness.api.denyCalls.value)
+    }
+
+    @Test
+    fun `live questions need no transcript and settle by request key not tool call id`() = runTest {
+        val args = HapiJson.parseToJsonElement(
+            """{"isBlocking":false,"questions":[{"id":"key","question":"Follow up?"}]}""",
+        )
+        val requests = mapOf(
+            "third" to AgentStateRequest("AskUserQuestion", args, createdAt = 10),
+            "second" to AgentStateRequest("request_user_input", args, createdAt = 10),
+            "first" to AgentStateRequest("request_user_input", args, createdAt = 2, toolCallId = "unrelated-call-id"),
+            "permission" to bashRequest(),
+            "closed" to AgentStateRequest("request_user_input", args),
+        )
+        val state = AgentState(
+            requests = requests,
+            completedRequests = mapOf("closed" to AgentStateCompletedRequest("request_user_input", status = "canceled")),
+        )
+        val harness = InteractionHarness(this, detail(flavor = "codex", agentState = state))
+        val model = harness.viewModel
+        model.start()
+        val current = model.uiState.first { it.pendingInputs.isNotEmpty() }
+        assertEquals(listOf("first", "second", "third"), current.pendingInputs.map { it.permission?.id })
+        assertEquals(args, current.pendingInputs.first().input)
+        model.resolvePermission(current.pendingInputs.first().id, PermissionAction.Deny)
+        harness.api.denyCalls.first { it.isNotEmpty() }
+        assertEquals(listOf("first" to null), harness.api.denyCalls.value)
+        harness.sessionStore.setDetail(detail(flavor = "codex", agentState = state.copy(requests = requests - "first")))
+        val remaining = model.uiState.first { it.pendingInputs.size == 2 }
+        assertEquals(listOf("second", "third"), remaining.pendingInputs.map { it.id })
+        harness.sessionStore.setDetail(detail(flavor = "codex", agentState = AgentState(requests = emptyMap())))
+        model.uiState.first { it.pendingInputs.isEmpty() }
+        assertTrue(harness.api.approveCalls.value.isEmpty())
+    }
+
+    @Test
+    fun `live queue retains resolving items without reviving completed or already answered requests`() {
+        val state = AgentState(requests = mapOf(
+            "one" to AgentStateRequest("cursor_ask_question"),
+            "two" to AgentStateRequest("functions.request_user_input"),
+            "three" to AgentStateRequest("CursorCreatePlan"),
+            "four" to AgentStateRequest("Bash"),
+        ))
+        val result = pendingInputs(state, mapOf(
+            "one" to PermissionRowOverride.Resolving, "two" to PermissionRowOverride.AlreadyHandled,
+        ))
+        assertEquals(setOf("CursorAskQuestion", "CursorCreatePlan"), result.map { it.name }.toSet())
+        assertTrue(pendingInputs(null, emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun `dismissing a Codex follow-up once sends no answer or abort and leaves siblings alone`() = runTest {
+        val question = AgentStateRequest(tool = "request_user_input", arguments = buildJsonObject { put("isBlocking", false) })
+        val requests = mapOf("first" to question, "second" to question)
+        val harness = InteractionHarness(this, detail(flavor = "codex", agentState = AgentState(requests = requests)))
+        harness.viewModel.start()
+        harness.viewModel.resolvePermission("first", PermissionAction.Deny)
+        harness.viewModel.resolvePermission("first", PermissionAction.Deny)
+        harness.viewModel.resolvePermission("first", PermissionAction.NestedAnswers(mapOf("a" to listOf("draft"))))
+        testScheduler.runCurrent()
+        assertEquals(listOf("first" to null), harness.api.denyCalls.value)
+        assertTrue(harness.api.approveCalls.value.isEmpty())
+        assertEquals(setOf("first"), harness.viewModel.uiState.value.permissionOverrides.keys)
     }
 
     @Test

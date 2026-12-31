@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -89,6 +91,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.SettingsIcon
 import app.hapi.companion.ui.components.softShadow
 import app.hapi.companion.feature.chat.ComposerUiState
 import app.hapi.companion.feature.chat.attachments.ComposerAttachmentStatus
@@ -103,7 +106,7 @@ import kotlinx.coroutines.delay
 /**
  * The chat input card (B-M3a, extended in B-M3ce/B-M3f/B-M16b; iOS
  * `ChatComposerView` parity). Resting — empty, unfocused, nothing pending —
- * it is one row: +, the field and the primary action. Focus, a draft, chips,
+ * it is one row with attachment, settings, field and primary action. Focus, a draft, chips,
  * a schedule, an open picker or a recording expand it to the field above a
  * tool row; the field is one instance in both shapes, so focus survives.
  *
@@ -158,6 +161,7 @@ fun ChatComposer(
     scratchlistCount: Int = 0,
     /** null ⇒ the scratchlist mode toggle is hidden (no store wired). */
     onToggleScratchlist: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -404,6 +408,7 @@ fun ChatComposer(
                                 modifier = Modifier.padding(start = 2.dp),
                             )
                         }
+                        if (collapsed && onOpenSettings != null) ComposerSettingsButton(onOpenSettings)
                         // One field instance in both shapes: focusing the
                         // resting row expands the card without losing focus.
                         BasicTextField(
@@ -479,44 +484,50 @@ fun ChatComposer(
                                 .padding(start = 2.dp, end = 3.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (onAddAttachment != null) {
+                            // Reserve Send even when all tools are enabled on a narrow display.
+                            Row(
+                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (onAddAttachment != null) {
+                                    ComposerToolButton(
+                                        iconRes = R.drawable.ic_sym_add,
+                                        contentDescription = stringResource(R.string.chat_composer_add_attachment),
+                                        onClick = onAddAttachment,
+                                        // web: attachments and a schedule are mutually
+                                        // exclusive (`disabled={controlsDisabled || hasSchedule}`).
+                                        enabled = !hasSchedule,
+                                    )
+                                }
+                                if (onOpenSettings != null) ComposerSettingsButton(onOpenSettings)
+                                // Clock (B-M16b, web ComposerButtons schedule slot):
+                                // toggles the picker; a pending pick only tints it —
+                                // clearing is the capsule's ×, never a silent tap.
+                                // Disabled while sending or with attachments on the
+                                // tray (web `controlsDisabled || hasAttachments`).
                                 ComposerToolButton(
-                                    iconRes = R.drawable.ic_sym_add,
-                                    contentDescription = stringResource(R.string.chat_composer_add_attachment),
-                                    onClick = onAddAttachment,
-                                    // web: attachments and a schedule are mutually
-                                    // exclusive (`disabled={controlsDisabled || hasSchedule}`).
-                                    enabled = !hasSchedule,
+                                    iconRes = R.drawable.ic_sym_schedule,
+                                    contentDescription = stringResource(R.string.chat_schedule_send),
+                                    onClick = { schedulePickerOpen = !schedulePickerOpen },
+                                    enabled = !state.isSending && !state.isRestoringAttachments && attachments.isEmpty(),
+                                    tint = if (hasSchedule || schedulePickerOpen) MaterialTheme.colorScheme.primary else null,
                                 )
+                                // Scratchlist mode (web `ToolbarItemSlot item="scratchlist"`):
+                                // while on, Send parks the draft instead of delivering.
+                                if (onToggleScratchlist != null) {
+                                    ScratchlistToggleButton(
+                                        // The toggle shows and flips the mode itself
+                                        // (web aria-pressed={scratchlistMode}); the
+                                        // routing only drives Send and the banner.
+                                        active = state.scratchlistMode,
+                                        count = scratchlistCount,
+                                        onToggle = onToggleScratchlist,
+                                    )
+                                }
+                                if (dictation != null) {
+                                    MicButton(state = dictation, onToggle = onDictationToggle)
+                                }
                             }
-                            // Clock (B-M16b, web ComposerButtons schedule slot):
-                            // toggles the picker; a pending pick only tints it —
-                            // clearing is the capsule's ×, never a silent tap.
-                            // Disabled while sending or with attachments on the
-                            // tray (web `controlsDisabled || hasAttachments`).
-                            ComposerToolButton(
-                                iconRes = R.drawable.ic_sym_schedule,
-                                contentDescription = stringResource(R.string.chat_schedule_send),
-                                onClick = { schedulePickerOpen = !schedulePickerOpen },
-                                enabled = !state.isSending && !state.isRestoringAttachments && attachments.isEmpty(),
-                                tint = if (hasSchedule || schedulePickerOpen) MaterialTheme.colorScheme.primary else null,
-                            )
-                            // Scratchlist mode (web `ToolbarItemSlot item="scratchlist"`):
-                            // while on, Send parks the draft instead of delivering.
-                            if (onToggleScratchlist != null) {
-                                ScratchlistToggleButton(
-                                    // The toggle shows and flips the mode itself
-                                    // (web aria-pressed={scratchlistMode}); the
-                                    // routing only drives Send and the banner.
-                                    active = state.scratchlistMode,
-                                    count = scratchlistCount,
-                                    onToggle = onToggleScratchlist,
-                                )
-                            }
-                            if (dictation != null) {
-                                MicButton(state = dictation, onToggle = onDictationToggle)
-                            }
-                            Spacer(modifier = Modifier.weight(1f))
                             PrimaryActionButton(
                                 state = state,
                                 gate = gate,
@@ -530,6 +541,20 @@ fun ChatComposer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ComposerSettingsButton(onClick: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    IconButton(
+        onClick = {
+            keyboard?.hide()
+            onClick()
+        },
+        modifier = Modifier.size(48.dp).testTag("chat-composer-settings"),
+    ) {
+        SettingsIcon(stringResource(R.string.chat_open_settings), Modifier.size(22.dp))
     }
 }
 

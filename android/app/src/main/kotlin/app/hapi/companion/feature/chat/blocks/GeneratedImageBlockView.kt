@@ -1,7 +1,11 @@
 package app.hapi.companion.feature.chat.blocks
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
+import app.hapi.companion.feature.files.HTML
+import app.hapi.companion.feature.files.HtmlDialog
+import app.hapi.companion.feature.files.documentMime
+import app.hapi.companion.feature.files.openReadOnly
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.MediaController
@@ -60,7 +64,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import android.webkit.MimeTypeMap
 import app.hapi.companion.R
 import app.hapi.companion.feature.chat.LocalChatMedia
@@ -93,7 +96,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun GeneratedImageBlockView(block: GeneratedImageBlock, modifier: Modifier = Modifier) {
-    when (generatedMediaKind(block.mimeType)) {
+    when (generatedMediaKind(block.mimeType, block.fileName)) {
         GeneratedMediaKind.IMAGE -> GeneratedImageCardContent(block, modifier)
         GeneratedMediaKind.VIDEO,
         GeneratedMediaKind.AUDIO,
@@ -108,7 +111,7 @@ fun GeneratedImageBlockView(block: GeneratedImageBlock, modifier: Modifier = Mod
  */
 @Composable
 private fun GeneratedMediaCard(block: GeneratedImageBlock, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val kind = generatedMediaKind(block.mimeType)
+    val kind = generatedMediaKind(block.mimeType, block.fileName)
     val label = stringResource(kind.labelRes)
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -133,7 +136,7 @@ private fun GeneratedMediaCard(block: GeneratedImageBlock, modifier: Modifier = 
 /** The label ("Displayed video" …) localized, shared by the error line. */
 @Composable
 private fun mediaLabel(block: GeneratedImageBlock): String =
-    stringResource(generatedMediaKind(block.mimeType).labelRes)
+    stringResource(generatedMediaKind(block.mimeType, block.fileName).labelRes)
 
 /** Web G8 error line: "{label} is unavailable. {error}". */
 @Composable
@@ -212,12 +215,17 @@ private fun GeneratedImageCardContent(block: GeneratedImageBlock, modifier: Modi
  */
 @Composable
 private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier: Modifier = Modifier) {
-    val kind = generatedMediaKind(block.mimeType)
+    val kind = generatedMediaKind(block.mimeType, block.fileName)
     val media = LocalChatMedia.current
     val url = remember(block.imageId) { media.generatedImageUrl(block.imageId) }
-    var loadRequested by remember(block.id) { mutableStateOf(false) }
-    var file by remember(block.id) { mutableStateOf<File?>(null) }
-    var error by remember(block.id) { mutableStateOf<Throwable?>(null) }
+    val document = documentMime(block.fileName, block.mimeType)
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var showPage by remember(block.imageId) { mutableStateOf(false) }
+    var openFailed by remember(block.imageId) { mutableStateOf(false) }
+    var loadRequested by remember(block.imageId) { mutableStateOf(false) }
+    var file by remember(block.imageId) { mutableStateOf<File?>(null) }
+    var error by remember(block.imageId) { mutableStateOf<Throwable?>(null) }
     val label = mediaLabel(block)
 
     LaunchedEffect(block.imageId, loadRequested) {
@@ -228,7 +236,13 @@ private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier:
             return@LaunchedEffect
         }
         try {
-            file = fetcher(url, block.imageId, block.fileName)
+            val loaded = fetcher(url, block.imageId, block.fileName)
+            file = loaded
+            // Only the current explicit tap can launch a reader. Never replay after resume.
+            if (document != null && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (document == HTML) showPage = true
+                else openFailed = !openReadOnly(context, loaded, document)
+            }
             error = null
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -237,16 +251,23 @@ private fun GeneratedGatedMediaCardContent(block: GeneratedImageBlock, modifier:
         }
     }
 
+    if (showPage) file?.let { HtmlDialog(it, block.fileName) { showPage = false } }
     GeneratedMediaCard(block, modifier) {
         val current = file
         when {
             current != null -> when (kind) {
                 GeneratedMediaKind.VIDEO -> GeneratedVideoPlayer(current, block, label)
                 GeneratedMediaKind.AUDIO -> GeneratedAudioPlayer(current, label)
-                GeneratedMediaKind.FILE -> GeneratedFileActions(current, block)
+                GeneratedMediaKind.FILE -> GeneratedFileActions(current, block, openFailed) { mime ->
+                    if (mime == HTML) showPage = true
+                    else openFailed = !openReadOnly(context, current, mime)
+                }
                 GeneratedMediaKind.IMAGE -> Unit // unreachable: images never gate
             }
             error != null -> GeneratedMediaErrorLine(label, error!!.message)
+            document != null && !loadRequested -> TextButton(
+                modifier = Modifier.fillMaxWidth(), onClick = { loadRequested = true },
+            ) { Text(stringResource(if (document == HTML) R.string.files_viewer_preview else R.string.preview_external)) }
             !loadRequested -> GeneratedMediaGateButton(kind) { loadRequested = true }
             else -> GeneratedMediaSkeleton()
         }
@@ -460,13 +481,12 @@ private class MediaPlayerAudioPlayer : GeneratedAudioPlayer {
  * from the filename extension so a PDF actually matches a PDF viewer.
  */
 @Composable
-private fun GeneratedFileActions(file: File, block: GeneratedImageBlock) {
+private fun GeneratedFileActions(file: File, block: GeneratedImageBlock, openFailed: Boolean, open: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var openFailed by remember(block.id) { mutableStateOf(false) }
     var saveFailed by remember(block.id) { mutableStateOf(false) }
     val outlets = remember(block.id, block.mimeType, block.fileName) {
-        generatedFileOutlets(block.mimeType, block.fileName) { extension ->
+        generatedFileOutlets(documentMime(block.fileName, block.mimeType) ?: block.mimeType, block.fileName) { extension ->
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
         }
     }
@@ -528,19 +548,9 @@ private fun GeneratedFileActions(file: File, block: GeneratedImageBlock) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = {
-            openFailed = false
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", file)
-            val open = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, outlets.openMimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try {
-                context.startActivity(open)
-            } catch (_: ActivityNotFoundException) {
-                openFailed = true
-            }
-        }) { Text(stringResource(R.string.media_open)) }
+        TextButton(onClick = { open(outlets.openMimeType) }) {
+            Text(stringResource(if (outlets.openMimeType == HTML) R.string.files_viewer_preview else R.string.media_open))
+        }
         TextButton(onClick = {
             saveFailed = false
             saveLauncher.launch(outlets.suggestedName)

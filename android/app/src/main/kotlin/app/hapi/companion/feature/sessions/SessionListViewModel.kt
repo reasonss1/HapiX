@@ -13,9 +13,11 @@ import app.hapi.protocol.wire.SessionListOrder
 import app.hapi.protocol.wire.SessionListSort
 import app.hapi.protocol.wire.SessionSummary
 import app.hapi.protocol.wire.sortSessionSummaries
+import java.io.IOException
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -99,18 +101,27 @@ enum class SessionPresence {
     }
 }
 
+internal fun SessionSummary.canArchiveTopic(): Boolean {
+    val lifecycle = metadata?.lifecycleState
+    return lifecycle != "archived" && (active || lifecycle == "running" || lifecycle == "idle")
+}
+
 /**
  * Web "Show" filter. Archived means not connected: closed sessions and ones
  * whose CLI went away. A running attached job keeps an idle session under
  * Active and out of Archived (web #1404 exception).
  */
-enum class SessionListStatus {
-    All,
-    Active,
-    Archived;
+enum class SessionListStatus(val storageKey: String) {
+    All("all"),
+    Active("active"),
+    Archived("archived");
+
+    companion object {
+        val Default = Active
+    }
 
     fun includes(summary: SessionSummary): Boolean {
-        val live = summary.active || summary.hasUnarchivedJob
+        val live = summary.metadata?.lifecycleState != "archived" && (summary.active || summary.hasUnarchivedJob)
         return when (this) {
             All -> true
             Active -> live
@@ -140,8 +151,8 @@ data class SessionListUiState(
     val isOffline: Boolean,
     /** Transient date-range lens (web `customStart`/`customEnd` `useState`); null = off, never persisted. */
     val dateRange: SessionDateRange? = null,
-    /** Transient "Show" filter; the open session always stays listed. */
-    val statusFilter: SessionListStatus = SessionListStatus.All,
+    /** Persisted Home visibility, independent of the Active first sort switch. */
+    val statusFilter: SessionListStatus = SessionListStatus.Default,
     /** Transient unread lens; the open session always stays listed. */
     val unreadOnly: Boolean = false,
     /**
@@ -171,7 +182,7 @@ data class SessionListUiState(
 ) {
     val hasMachineFilters: Boolean get() = machineFilters.size >= 2
     val hasActiveFilters: Boolean
-        get() = activeMachineFilter != null || dateRange != null || statusFilter != SessionListStatus.All || unreadOnly
+        get() = activeMachineFilter != null || dateRange != null || statusFilter != SessionListStatus.Default || unreadOnly
 
     /** Filters or a non-default order: the toolbar button carries a dot (web). */
     val isCustomized: Boolean get() = hasActiveFilters || !order.isDefault
@@ -207,7 +218,7 @@ class SessionListViewModel(
     /** Current clock zone; resolved for every date derivation, including after resume. */
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
     /** Global SSE transport state (`SseEngine.connectionState(Global)`); none in tests by default. */
-    connectionState: Flow<ConnectionState> = emptyFlow(),
+    private val connectionState: Flow<ConnectionState> = emptyFlow(),
     private val nowMs: () -> Long = System::currentTimeMillis,
     /**
      * Sort key + Active first. Home passes the persisted prefs; the default is
@@ -225,7 +236,6 @@ class SessionListViewModel(
     },
 ) {
     private val machineFilter = MutableStateFlow<String?>(null)
-    private val statusFilter = MutableStateFlow(SessionListStatus.All)
     private val unreadOnly = MutableStateFlow(false)
     private val searchQuery = MutableStateFlow("")
     private val selectedSessionId = MutableStateFlow<String?>(null)
@@ -432,7 +442,7 @@ class SessionListViewModel(
         combine(sessionStore.sessions, machineStore.machines, lastSeenStore.state) { sessions, machines, lastSeen ->
             Triple(sessions, machines, lastSeen)
         },
-        combine(machineFilter, searchQuery, selectedSessionId, statusFilter, unreadOnly) { filter, query, selected, status, unread ->
+        combine(machineFilter, searchQuery, selectedSessionId, orderStore.statusFilter, unreadOnly) { filter, query, selected, status, unread ->
             ListInputs(filter, query, selected, status, unread)
         },
         combine(
@@ -476,7 +486,8 @@ class SessionListViewModel(
             machineFilters = emptyList(),
             activeMachineFilter = null,
             isRefreshing = false,
-            hasLoaded = sessionStore.sessions.value.isNotEmpty(),
+            // No list projection until the saved filter and cached rows have both arrived.
+            hasLoaded = false,
             isOffline = false,
         ),
     )
@@ -496,13 +507,30 @@ class SessionListViewModel(
         probeTitleSuggestion()
     }
 
+    /** Called only while Home is in the foreground. SSE owns live row updates. */
+    internal suspend fun followHome() = kotlinx.coroutines.coroutineScope {
+        start()
+        launch {
+            connectionState.map { it.phase == ConnectionState.Phase.Connected }
+                .distinctUntilChanged().drop(1).collect { connected ->
+                    if (connected) refresh(showIndicator = false)
+                }
+        }
+        launch {
+            while (true) {
+                delay(30_000L)
+                if (isOffline.value) refresh(showIndicator = false)
+            }
+        }
+    }
+
     /** Screen exit. The hub-lifetime global pipe stays up by design. */
     fun stop() {
         refreshJob?.cancel()
     }
 
     /**
-     * Pull-to-refresh / retry (indicator shown) or entry load (silent).
+     * Offline retry (indicator shown) or automatic sync (silent).
      * Coalesces concurrent calls; a user refresh joining a silent one in
      * flight still shows the indicator until it settles.
      */
@@ -591,9 +619,17 @@ class SessionListViewModel(
         dateRange.value = null
     }
 
-    /** Web "Show" filter (transient, like the other sheet conditions). */
-    fun setStatusFilter(status: SessionListStatus) {
-        statusFilter.value = status
+    /** Start writes in tap order, including a quick Reset after a menu choice. */
+    fun setStatusFilter(status: SessionListStatus) = saveFilter { orderStore.setStatusFilter(status) }
+
+    private fun saveFilter(write: suspend () -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                write()
+            } catch (_: IOException) {
+                _errors.tryEmit(SessionListError.FilterSaveFailed)
+            }
+        }
     }
 
     /** Web "Unread only" lens (transient). */
@@ -601,10 +637,9 @@ class SessionListViewModel(
         unreadOnly.value = enabled
     }
 
-    /** Persisted sort key (app-wide). */
-    fun setGrouped(enabled: Boolean) {
-        scope.launch { orderStore.setGrouped(enabled) }
-    }
+    fun setGrouped(enabled: Boolean) = saveFilter { orderStore.setGrouped(enabled) }
+
+    fun toggleGrouped() = saveFilter { orderStore.toggleGrouped() }
 
     fun setSort(sort: SessionListSort) {
         scope.launch { orderStore.setSort(sort) }
@@ -619,7 +654,7 @@ class SessionListViewModel(
     fun clearFilters() {
         machineFilter.value = null
         dateRange.value = null
-        statusFilter.value = SessionListStatus.All
+        setStatusFilter(SessionListStatus.Default)
         unreadOnly.value = false
     }
 
@@ -628,7 +663,7 @@ class SessionListViewModel(
         searchQuery.value = query
     }
 
-    /** Keep the selected row visible under list filters; reading is acknowledged by the transcript. */
+    /** Keep the selected row visible under Unread only until the next selection. */
     fun onSessionOpened(sessionId: String) {
         selectedSessionId.value = sessionId
     }
@@ -663,6 +698,9 @@ class SessionListViewModel(
     /** `POST /sessions/:id/archive` with optimistic removal; failures surface on [errors]. */
     fun archiveSession(sessionId: String) {
         scope.launch {
+            // The session can be archived on another device while the dialog is open.
+            val current = sessionStore.sessions.value.firstOrNull { it.id == sessionId } ?: return@launch
+            if (!current.canArchiveTopic()) return@launch
             try {
                 sessionStore.archiveSession(sessionId)
             } catch (cancellation: CancellationException) {
@@ -760,7 +798,7 @@ class SessionListViewModel(
         isOffline: Boolean,
         hasLoaded: Boolean,
         dateRange: SessionDateRange? = null,
-        statusFilter: SessionListStatus = SessionListStatus.All,
+        statusFilter: SessionListStatus,
         unreadOnly: Boolean = false,
         order: SessionListOrder = SessionListOrder.Base,
     ): SessionListUiState {
@@ -826,12 +864,10 @@ class SessionListViewModel(
             timeScoped.filter { (it.metadata?.machineId ?: UNKNOWN_MACHINE_ID) == activeFilter }
         }
 
-        // Status and unread lenses never hide the open session (web).
+        // Returning from a chat must not pull the last opened archive into Active.
         val visible = machineScoped.filter { summary ->
-            summary.id == selectedSessionId || (
-                statusFilter.includes(summary) &&
-                    (!unreadOnly || LastSeenStore.isUnread(summary, lastSeen))
-                )
+            statusFilter.includes(summary) &&
+                (!unreadOnly || summary.id == selectedSessionId || LastSeenStore.isUnread(summary, lastSeen))
         }
 
         // Text search: relevance ranking over the already-prepared corpus,
@@ -1000,6 +1036,11 @@ sealed interface SessionListError {
     data class ReopenFailed(override val sessionId: String, override val message: String?) : SessionListError
 
     data class MarkReadFailed(override val sessionId: String, override val message: String?) : SessionListError
+
+    data object FilterSaveFailed : SessionListError {
+        override val sessionId = ""
+        override val message: String? = null
+    }
 
     /** Machines list refresh failed — advisory only, never the offline banner. */
     data class MachinesRefreshFailed(override val message: String?) : SessionListError {

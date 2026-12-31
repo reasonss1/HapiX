@@ -1,6 +1,8 @@
 package app.hapi.companion.feature.chat.blocks
 
 import app.hapi.companion.R
+import app.hapi.companion.feature.files.documentMime
+import app.hapi.companion.feature.files.FileViewerViewModel
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -37,7 +39,10 @@ import okhttp3.Response
  */
 enum class GeneratedMediaKind { IMAGE, VIDEO, AUDIO, FILE }
 
-fun generatedMediaKind(mimeType: String?): GeneratedMediaKind = when {
+fun generatedMediaKind(mimeType: String?, fileName: String = ""): GeneratedMediaKind = when {
+    documentMime(fileName, mimeType) != null -> GeneratedMediaKind.FILE
+    (mimeType.isNullOrBlank() || mimeType == GENERIC_FILE_MIME_TYPE) &&
+        FileViewerViewModel.imageMimeType(fileName) != null -> GeneratedMediaKind.IMAGE
     mimeType != null && mimeType.startsWith("video/") -> GeneratedMediaKind.VIDEO
     mimeType != null && mimeType.startsWith("audio/") -> GeneratedMediaKind.AUDIO
     mimeType == null || mimeType.startsWith("image/") -> GeneratedMediaKind.IMAGE

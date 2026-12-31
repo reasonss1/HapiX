@@ -21,9 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.feature.agentterminal.AgentTerminalPanel
 import app.hapi.companion.feature.agentterminal.AgentTerminalViewModel
 import app.hapi.companion.feature.chat.composer.DictationErrorKind
@@ -143,6 +142,7 @@ internal fun ChatScreen(
      */
     agentTerminal: AgentTerminalViewModel? = null,
     /** null ⇒ no export entry in the overflow menu (tests / previews). */
+    onKnowledge: ((String, String) -> Unit)? = null,
     sessionExport: SessionExportSupport? = null,
     transcriptList: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     readingState: TranscriptReadingState = rememberTranscriptReadingState(viewModel.sessionId),
@@ -421,9 +421,7 @@ internal fun ChatScreen(
             TopAppBar(
                 expandedHeight = toolbarHeight,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.chat_back))
-                    }
+                    PageBackButton(onBack, R.string.chat_back)
                 },
                 title = {
                     ChatTitle(
@@ -435,12 +433,6 @@ internal fun ChatScreen(
                     )
                 },
                 actions = {
-                    // Two icons max (device feedback: four icons squeezed the
-                    // title out) — gear for the frequent config switches,
-                    // everything else in the overflow menu.
-                    IconButton(onClick = { configSheetOpen = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.chat_open_settings))
-                    }
                     val inputTranslationAvailable by viewModel.inputTranslationAvailable.collectAsState()
                     SessionOverflowMenu(
                         active = state.header.active,
@@ -469,6 +461,7 @@ internal fun ChatScreen(
                         } else {
                             null
                         },
+                        onKnowledge = onKnowledge?.let { show -> { show(viewModel.sessionId, state.header.title) } },
                         onExport = if (sessionExport != null) {
                             { exportDialogOpen = true }
                         } else {
@@ -508,6 +501,12 @@ internal fun ChatScreen(
                         onEdit = viewModel::editQueuedMessage,
                         onCancel = viewModel::cancelQueuedMessage,
                     )
+                    PendingInputBar(
+                        sessionId = state.sessionId,
+                        requests = state.pendingInputs,
+                        interactions = interactions,
+                        basePath = state.basePath,
+                    )
                     ChatComposer(
                         state = composerState,
                         onTextChange = viewModel::onComposerChange,
@@ -519,6 +518,7 @@ internal fun ChatScreen(
                             null
                         },
                         onAbort = viewModel::abortSession,
+                        onOpenSettings = { configSheetOpen = true },
                         attachments = attachmentItems,
                         onAddAttachment = {
                             clipboardPick = readClipboardPick()
@@ -778,6 +778,7 @@ private fun SessionOverflowMenu(
     /** null ⇒ outline row hidden (tests / previews). */
     onOpenOutline: (() -> Unit)? = null,
     /** null ⇒ hidden (no export support / tests). */
+    onKnowledge: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
     /** null ⇒ hidden (scratchlist off or empty composer). */
     onParkDraft: (() -> Unit)? = null,
@@ -855,6 +856,15 @@ private fun SessionOverflowMenu(
                 onRename()
             },
         )
+        if (onKnowledge != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.knowledge_title)) },
+                onClick = {
+                    open = false
+                    onKnowledge()
+                },
+            )
+        }
         if (onExport != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.sessions_action_export)) },

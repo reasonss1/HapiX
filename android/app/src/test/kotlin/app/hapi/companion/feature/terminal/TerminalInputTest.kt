@@ -11,6 +11,16 @@ import kotlin.test.assertTrue
  */
 class TerminalInputTest {
 
+    @Test fun reviewCatchesNewlinesAndInvisibleControlKeys() {
+        for (key in listOf("\r", "\n", "\u001b", "\u007f", "\t", "\u202e", "\u2028")) {
+            assertTrue(needsTerminalReview("a" + key + "b"))
+        }
+        assertFalse(needsTerminalReview("echo 你好"))
+        assertEquals("a<U+001B>b↵\n", visibleTerminalText("a\u001bb\n"))
+        assertEquals("\u001b[A", terminalFavorites.single { it.label == "↑" }.sequence)
+    }
+
+
     // ---------------------------------------------- buildTerminalCommandSequence --
 
     @Test

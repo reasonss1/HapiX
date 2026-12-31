@@ -28,6 +28,57 @@ import kotlinx.coroutines.test.runTest
 
 class FileViewerViewModelTest {
 
+    @Test fun htmlOpensRenderedEvenWithAGitDiffAndMarkdownSourcePreference() = runTest {
+        val gateway = FakeFilesGateway().apply {
+            diffFileResult = GitCommandResponse(success = true, stdout = sampleDiff)
+            readFileResult = FileReadResponse(success = true, content = b64("<h1>网页</h1>"))
+        }
+        val writes = mutableListOf<Boolean>()
+        val vm = buildViewModel(gateway, path = "report.HTML", markdownPreviewSource = MutableStateFlow(false),
+            onMarkdownPreviewChanged = { writes.add(it) })
+        vm.start()
+        advanceUntilIdle()
+        assertEquals(ViewerMode.FILE, vm.state.value.mode)
+        assertTrue(vm.state.value.markdownPreview)
+        assertEquals("<h1>网页</h1>", assertIs<FileContentUiState.Text>(vm.state.value.content).text)
+        vm.setMarkdownPreview(false)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.markdownPreview)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun documentsKeepExactBytesAndCorrectSaveType() = runTest {
+        val bytes = byteArrayOf(0, 1, -1, 4, 2)
+        for (name in listOf("form.XLSX", "report.pdf", "book.xls", "doc.docx", "data.csv")) {
+            val gateway = FakeFilesGateway().apply {
+                diffFileResult = GitCommandResponse(success = true, stdout = "")
+                readFileResult = FileReadResponse(success = true, content = Base64.getEncoder().encodeToString(bytes))
+            }
+            val vm = buildViewModel(gateway, path = name)
+            vm.start()
+            advanceUntilIdle()
+            val content = assertIs<FileContentUiState.Document>(vm.state.value.content)
+            assertTrue(bytes.contentEquals(content.bytes))
+            assertEquals(FileDownloads.downloadMimeType(name), content.mime)
+            assertTrue(vm.isDownloadable())
+        }
+    }
+
+    @Test fun documentTypesAreBoundedAndOfflinePolicyPrecedesUserMarkup() {
+        assertEquals("application/pdf", documentMime("form.PDF", "application/octet-stream"))
+        assertEquals("text/html", documentMime("page", "text/html; charset=UTF-8"))
+        assertEquals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", documentMime("data.xlsx"))
+        assertNull(documentMime("fake.html.apk", "text/html"))
+        assertNull(documentMime("data.zip", "application/pdf"))
+        val body = "<h1>测试</h1><script>alert(42)</script>"
+        val html = Base64.getDecoder().decode(isolatedPage(body)).decodeToString()
+        assertTrue(html.endsWith(body))
+        assertTrue(html.substringBefore(body).contains("default-src 'none'"))
+        assertTrue(html.contains("form-action 'none'"))
+        assertTrue(html.contains("img-src data:"))
+    }
+
+
     private fun TestScope.buildViewModel(
         gateway: FilesGateway,
         path: String = "src/app.ts",

@@ -82,6 +82,7 @@ import app.hapi.protocol.window.MessageViewMode
 import app.hapi.protocol.window.OlderLoadOutcome
 import app.hapi.protocol.window.WindowMessage
 import app.hapi.protocol.window.asWindowMessage
+import app.hapi.protocol.chat.ChatToolCall
 import app.hapi.protocol.wire.AgentState
 import app.hapi.protocol.wire.ApprovePermissionRequest
 import app.hapi.protocol.wire.AttachmentMetadata
@@ -248,6 +249,8 @@ data class ChatUiState(
      * transcript rows are keyed by, so it stays scroll-addressable.
      */
     val conversationOutline: List<ConversationOutlineItem> = emptyList(),
+    /** Live input requests, independent of transcript paging and grouping. */
+    val pendingInputs: List<ChatToolCall> = emptyList(),
 )
 
 /** Composer bar state (M3a). */
@@ -3778,6 +3781,7 @@ class ChatViewModel(
             sessionStatus = sessionStatus,
             teamRoster = teamRoster,
             conversationOutline = outlineItems,
+            pendingInputs = pendingInputs(agentState, inputs.permissionOverrides),
         )
     }
 

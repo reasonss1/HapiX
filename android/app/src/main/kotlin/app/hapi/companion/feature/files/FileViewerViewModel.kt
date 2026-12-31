@@ -50,6 +50,7 @@ sealed interface FileContentUiState {
 
     /** Undecodable or heuristically binary (web `isBinaryContent`). */
     data object Binary : FileContentUiState
+    class Document(val bytes: ByteArray, val mime: String) : FileContentUiState
 
     data class Text(
         val text: String,
@@ -210,6 +211,7 @@ class FileViewerViewModel(
             resumeJob?.start()
         }
         scope.launch {
+            if (documentMime(path) == HTML) return@launch
             markdownPreviewSource.collect { preview ->
                 if (!markdownPreviewOverridden && preview != stateFlow.value.markdownPreview) {
                     stateFlow.update { it.copy(markdownPreview = preview) }
@@ -230,7 +232,7 @@ class FileViewerViewModel(
      * succeeded and carries content — binary files still download).
      */
     fun isDownloadable(): Boolean = when (stateFlow.value.content) {
-        is FileContentUiState.Image, is FileContentUiState.Text, FileContentUiState.Binary -> true
+        is FileContentUiState.Image, is FileContentUiState.Text, is FileContentUiState.Document, FileContentUiState.Binary -> true
         FileContentUiState.Loading, is FileContentUiState.Failed, FileContentUiState.Empty -> false
     }
 
@@ -442,6 +444,7 @@ class FileViewerViewModel(
         // Ordered: rapid toggles must reach DataStore in interaction order,
         // or an older choice can become the persisted one (review Minor, same
         // guarantee as the files-screen expand/sort writes).
+        if (documentMime(path) == HTML) return
         markdownPreviewPersist.enqueue {
             try {
                 onMarkdownPreviewChanged(preview)
@@ -531,6 +534,9 @@ class FileViewerViewModel(
             return DecodedContent(FileContentUiState.Image(bytes, mime), response.size, response.modified)
         }
 
+        documentMime(path)?.takeUnless { it == HTML }?.let {
+            return DecodedContent(FileContentUiState.Document(bytes, it), response.size, response.modified)
+        }
         val text = String(bytes, Charsets.UTF_8)
         if (isBinaryContent(text)) {
             return DecodedContent(FileContentUiState.Binary, response.size, response.modified)
@@ -562,7 +568,7 @@ class FileViewerViewModel(
             return
         }
         val current = stateFlow.value
-        val shouldShowFile = current.content is FileContentUiState.Image ||
+        val shouldShowFile = current.content is FileContentUiState.Image || documentMime(path) != null ||
             current.diff is DiffUiState.Empty ||
             current.diff is DiffUiState.Failed
         if (shouldShowFile && current.mode == ViewerMode.DIFF) {

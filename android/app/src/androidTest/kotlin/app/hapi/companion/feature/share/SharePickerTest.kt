@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.hapi.companion.R
 import app.hapi.companion.feature.sessions.SessionListViewModel
+import app.hapi.companion.feature.sessions.InMemorySessionListOrderStore
 import app.hapi.companion.ui.theme.HapiTheme
 import app.hapi.data.sse.SseSubscriptionKey
 import app.hapi.data.store.LastSeenStore
@@ -79,7 +80,8 @@ class SharePickerTest {
         override suspend fun isActive(sessionId: String) = sessionId == "active"
         override suspend fun reopen(sessionId: String): String { reopens++; return "replacement" }
     }, scope)
-    private val sessions = SessionListViewModel(PickerSessions(), PickerMachines(), LastSeenStore(scope), scope)
+    private val sessions = SessionListViewModel(PickerSessions(), PickerMachines(), LastSeenStore(scope), scope,
+        orderStore = InMemorySessionListOrderStore.forSharePicker())
     private var batch by mutableStateOf(PendingShare("batch", 1, "shared caption", emptyList()))
 
     @get:Rule val tmp = TemporaryFolder()

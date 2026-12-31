@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -79,11 +80,25 @@ internal fun TerminalTypeField(
             if (!enabled) state.reset()
         }
     }
+    // Native keyboard/context-menu pastes also arrive here, bypassing the accessory bar.
+    // Review before changing either the retained IME buffer or the PTY.
+    var pending by remember(state, enabled) { mutableStateOf<TextFieldValue?>(null) }
+    pending?.let { edit ->
+        ReviewInput(edit.text, cancel = { pending = null }) {
+            pending = null
+            if (enabled) {
+                state.onImeEdit(edit.copy(composition = null))?.let(dispatch)
+                state.reset()
+            }
+        }
+    }
     OutlinedTextField(
         value = state.value,
         onValueChange = { fresh ->
-            val delta = state.onImeEdit(fresh)
-            if (delta != null) dispatch(delta)
+            if (enabled && pending == null) {
+                if (needsTerminalReview(fresh.text)) pending = fresh
+                else state.onImeEdit(fresh)?.let(dispatch)
+            }
         },
         placeholder = { Text(placeholder) },
         modifier = modifier

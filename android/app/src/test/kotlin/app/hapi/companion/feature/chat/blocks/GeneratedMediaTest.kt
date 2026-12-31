@@ -21,6 +21,14 @@ import okhttp3.mockwebserver.MockWebServer
  * behavior tests (web report §3 G3-G8).
  */
 class GeneratedMediaTest {
+
+    @Test fun documentExtensionsOverrideMissingOrMisleadingWireTypes() {
+        assertEquals(GeneratedMediaKind.FILE, generatedMediaKind(null, "report.XLSX"))
+        assertEquals(GeneratedMediaKind.FILE, generatedMediaKind("image/jpeg", "page.htm"))
+        assertEquals(GeneratedMediaKind.FILE, generatedMediaKind("text/plain", "page.html"))
+        assertEquals(GeneratedMediaKind.IMAGE, generatedMediaKind("application/octet-stream", "photo.jpg"))
+    }
+
     @Test
     fun videoAudioAndImagePrefixesRoute() {
         assertEquals(GeneratedMediaKind.VIDEO, generatedMediaKind("video/mp4"))

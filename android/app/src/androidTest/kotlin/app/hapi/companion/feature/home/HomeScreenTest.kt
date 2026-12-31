@@ -119,6 +119,7 @@ class HomeScreenTest {
                 activeHubUrl = "https://hub.example",
                 pairedHubs = listOf("https://hub.example"),
                 onSwitchHub = {}, onPairAnotherHub = {}, onSignOut = {}, onOpenSession = {},
+                onNewSession = {}, onDevices = {}, onWorkbench = {},
             )
         }
     }
@@ -132,7 +133,34 @@ class HomeScreenTest {
         }
     }
 
+    @Test fun dockSearchAndViewToggleStayOnOppositeSidesOfNewTopic() {
+        mount()
+        fun bounds(tag: String) = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val add = compose.onNodeWithContentDescription(label(R.string.new_session_fab)).fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val search = bounds("home-search")
+        check(search.center.y > root.center.y && search.right <= bounds("home-desk").left)
+        check(bounds("home-desk").right <= add.left && add.right <= bounds("home-topics").left)
+        check(bounds("home-topics").right <= bounds("home-devices").left)
+        compose.onNodeWithTag("home-projects").assertDoesNotExist()
+        compose.onNodeWithTag("home-topics").performClick()
+        compose.waitUntil(5_000) { viewModel.uiState.value.grouped }
+        compose.onNodeWithTag("home-topics").assertDoesNotExist()
+        check(add.right <= bounds("home-projects").left)
+        compose.onNodeWithTag("home-search").performClick()
+        compose.onNodeWithTag("home-search-input").assertIsFocused()
+        compose.onNodeWithTag("home-search").assertDoesNotExist()
+        compose.onNodeWithTag("home-projects").assertDoesNotExist()
+        compose.onNodeWithContentDescription(label(R.string.sessions_search_close)).performClick()
+        compose.onNodeWithTag("home-projects").performClick()
+        compose.waitUntil(5_000) { !viewModel.uiState.value.grouped }
+        compose.onNodeWithTag("home-topics").assertIsDisplayed()
+        compose.onNodeWithTag("home-projects").assertDoesNotExist()
+    }
+
     @Test fun manualFolderCollapseHidesOnlyItsOwnRowsAndSurvivesARefresh() {
+        viewModel.setGrouped(true)
+        compose.waitUntil(5_000) { viewModel.uiState.value.grouped }
         val prefix = "/very/long/shared/parent/project/workspaces"
         sessions.sessions.value = sessions.sessions.value.map { row ->
             when (row.id) {
@@ -252,8 +280,9 @@ class HomeScreenTest {
 
     @Test fun sheetShowsStatusAndSortChoicesBelowTheFilters() {
         sessions.sessions.value = sessions.sessions.value.map { if (it.id == "research") it.copy(active = false) else it }
-        mount()
+        mount(expectedRows = 2)
         openFilters()
+        compose.onNodeWithText(label(R.string.sessions_view_status_active)).assertIsDisplayed()
         // "Show" is one row whose value opens a menu of statuses.
         compose.onNodeWithTag("session-status-filter").performClick()
         compose.onNodeWithText(label(R.string.sessions_view_status_archived)).performClick()
@@ -264,10 +293,10 @@ class HomeScreenTest {
         compose.onNodeWithTag("session-active-first").performClick()
         compose.waitUntil(10_000) { viewModel.uiState.value.order.activeFirst }
         compose.onNodeWithText(label(R.string.sessions_filters_reset)).performClick()
-        compose.waitUntil(10_000) { !viewModel.uiState.value.hasActiveFilters && viewModel.uiState.value.rows.size == 3 }
+        compose.waitUntil(10_000) { !viewModel.uiState.value.hasActiveFilters && viewModel.uiState.value.rows.size == 2 }
         compose.onNodeWithText(label(R.string.sessions_filters_done)).performClick()
         compose.onNodeWithContentDescription(label(R.string.sessions_filters))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_filter_all)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_view_status_active)))
     }
 
     @Test fun singleMachineStillOffersDateFilteringAndReset() {
@@ -283,7 +312,7 @@ class HomeScreenTest {
         compose.onNodeWithText(label(R.string.sessions_filters_reset)).assertIsNotEnabled()
         compose.onNodeWithText(label(R.string.sessions_filters_done)).performClick()
         compose.onNodeWithContentDescription(label(R.string.sessions_filters)).assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_filter_all)))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label(R.string.sessions_view_status_active)))
         assertNull(viewModel.uiState.value.activeMachineFilter)
     }
 

@@ -617,6 +617,27 @@ class HapiApi internal constructor(
             RewindConversationRequest(messageLocalId).toJsonBody(),
         )
 
+    suspend fun deskAvailability(): DeskAvailability =
+        request("GET", url("api", "todo", "status").build())
+
+    suspend fun deskLists(): DeskLists =
+        request("GET", url("api", "todo", "lists").build())
+
+    suspend fun deskPage(listId: String, cursor: String? = null): DeskPage =
+        request("GET", url("api", "todo", "lists", listId, "tasks").apply {
+            cursor?.let { addQueryParameter("cursor", it) }
+        }.build())
+
+    suspend fun deskDetail(listId: String, taskId: String): DeskDetail =
+        request("GET", url("api", "todo", "lists", listId, "tasks", taskId).build())
+
+    suspend fun knowledgeStatus(sessionId: String): KnowledgeStatus =
+        request("GET", url("api", "sessions", sessionId, "knowledge").build())
+
+    suspend fun saveKnowledge(sessionId: String, selection: KnowledgeRequest): KnowledgeReceipt =
+        request("POST", url("api", "sessions", sessionId, "knowledge").build(), selection.toJsonBody(),
+            tier = CallTimeoutTier.ARCHIVE)
+
     /** `POST /api/sessions/:id/archive` — 409 for a plain inactive session. */
     suspend fun archiveSession(sessionId: String) {
         request<Unit>("POST", url("api", "sessions", sessionId, "archive").build(), EMPTY_JSON, tier = CallTimeoutTier.ARCHIVE)

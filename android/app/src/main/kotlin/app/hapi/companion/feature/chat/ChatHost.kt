@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
@@ -32,7 +31,9 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
+import app.hapi.companion.HapiNavHost
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.Routes
 import app.hapi.companion.ui.components.FullTextAction
 import app.hapi.companion.feature.chat.blocks.*
@@ -64,6 +65,7 @@ internal fun ChatHost(
     /** Agent PTY panel VM; null in tests/previews without a hub graph. */
     agentTerminal: app.hapi.companion.feature.agentterminal.AgentTerminalViewModel? = null,
     /** null ⇒ no export entry in the chat overflow menu (tests / previews). */
+    onKnowledge: ((String, String) -> Unit)? = null,
     sessionExport: SessionExportSupport? = null,
 ) {
     val navigation = rememberNavController()
@@ -175,7 +177,7 @@ internal fun ChatHost(
     ) {
         NeutralChatSurfaces {
             Box(Modifier.fillMaxSize()) {
-                NavHost(navigation, startDestination = "thread") {
+                HapiNavHost(navigation, startDestination = "thread") {
                     composable("thread") {
                         ChatScreen(
                             viewModel, media, onBack, snackbarHostState = snackbar,
@@ -184,6 +186,7 @@ internal fun ChatHost(
                             onOpenScratchlist = onOpenScratchlist?.let { open -> { pauseReading(); open() } },
                             onOpenTerminal = onOpenTerminal?.let { open -> { pauseReading(); open() } },
                             agentTerminal = agentTerminal,
+                            onKnowledge = onKnowledge,
                             sessionExport = sessionExport,
                             transcriptList = transcriptList, readingState = reading,
                         )
@@ -235,7 +238,7 @@ private fun InspectionScaffold(
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.chat_back)) } },
+                navigationIcon = { PageBackButton(back, R.string.chat_back) },
                 actions = {
                     actions()
                     IconButton(onClick = close, modifier = Modifier.testTag("inspection-close")) {

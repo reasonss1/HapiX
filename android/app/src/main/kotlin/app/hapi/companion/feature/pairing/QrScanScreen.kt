@@ -4,24 +4,16 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,77 +100,61 @@ fun QrScanScreen(
         if (state is PairingUiState.Idle && !notPairingQr && !permissionDenied) startScan()
     }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+    PairingPage(onBack, state !is PairingUiState.Validating) {
+        Text(
+            text = stringResource(R.string.pairing_scan_title),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+
+        PairingStatus(state = state, onDismissError = onDismissError)
+
+        if (notPairingQr) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.pairing_scan_not_pairing_qr),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        if (permissionDenied) {
+            Text(
+                text = stringResource(R.string.pairing_scan_permission_rationale),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+        }
+
+        Button(
+            onClick = ::startScan,
+            enabled = state !is PairingUiState.Validating,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                text = stringResource(R.string.pairing_scan_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
+                stringResource(
+                    if (permissionDenied) R.string.pairing_scan_grant_camera
+                    else R.string.pairing_scan_again
+                )
             )
-            Spacer(modifier = Modifier.height(24.dp))
-
-            PairingStatus(state = state, onDismissError = onDismissError)
-
-            if (notPairingQr) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                ) {
-                    Text(
-                        text = stringResource(R.string.pairing_scan_not_pairing_qr),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
-            if (permissionDenied) {
-                Text(
-                    text = stringResource(R.string.pairing_scan_permission_rationale),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 16.dp),
-                )
-            }
-
-            Button(
-                onClick = ::startScan,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    stringResource(
-                        if (permissionDenied) R.string.pairing_scan_grant_camera
-                        else R.string.pairing_scan_again
-                    )
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onManualEntry,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.pairing_manual_entry))
-            }
-            TextButton(
-                onClick = onBack,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.pairing_back))
-            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onManualEntry,
+            enabled = state !is PairingUiState.Validating,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.pairing_manual_entry))
         }
     }
 }

@@ -118,6 +118,6 @@ object HapiTypography {
 @Composable
 fun ReadingColumn(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 752.dp).fillMaxWidth().padding(horizontal = 16.dp), content = content)
+        Box(Modifier.widthIn(max = 752.dp).fillMaxWidth().padding(horizontal = 22.dp), content = content)
     }
 }

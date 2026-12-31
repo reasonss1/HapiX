@@ -1,20 +1,12 @@
 package app.hapi.companion.feature.pairing
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,60 +44,47 @@ fun PasskeySignInScreen(
         ((state as? PairingUiState.Error)?.error as? PairingError.Passkey)?.issue == PasskeyIssue.HubAddressRequired
     LaunchedEffect(addressRequired) { if (addressRequired) manual = true }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+    PairingPage(onBack, state !is PairingUiState.Validating) {
+        Text(
+            text = stringResource(R.string.pairing_passkey_title),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.pairing_passkey_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+
+        if (manual) OutlinedTextField(
+            value = hubUrl,
+            onValueChange = { hubUrl = it },
+            label = { Text(stringResource(R.string.pairing_hub_url_label)) },
+            placeholder = { Text(stringResource(R.string.pairing_hub_url_placeholder)) },
+            singleLine = true,
+            enabled = !validating,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Uri,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+
+        PairingStatus(state = state, onDismissError = onDismissError)
+
+        Button(
+            onClick = { onSignIn(if (manual) hubUrl else null) },
+            enabled = !validating && (!manual || hubUrl.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = stringResource(R.string.pairing_passkey_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.pairing_passkey_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (manual) OutlinedTextField(
-                value = hubUrl,
-                onValueChange = { hubUrl = it },
-                label = { Text(stringResource(R.string.pairing_hub_url_label)) },
-                placeholder = { Text(stringResource(R.string.pairing_hub_url_placeholder)) },
-                singleLine = true,
-                enabled = !validating,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Uri,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-
-            PairingStatus(state = state, onDismissError = onDismissError)
-
-            Button(
-                onClick = { onSignIn(if (manual) hubUrl else null) },
-                enabled = !validating && (!manual || hubUrl.isNotBlank()),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.pairing_passkey_button))
-            }
-            TextButton(onClick = { manual = !manual; onDismissError() }, enabled = !validating, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(if (manual) R.string.passkey_find_hub else R.string.passkey_enter_hub))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            TextButton(onClick = onBack, enabled = !validating, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.pairing_back))
-            }
+            Text(stringResource(R.string.pairing_passkey_button))
+        }
+        TextButton(onClick = { manual = !manual; onDismissError() }, enabled = !validating, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(if (manual) R.string.passkey_find_hub else R.string.passkey_enter_hub))
         }
     }
 }

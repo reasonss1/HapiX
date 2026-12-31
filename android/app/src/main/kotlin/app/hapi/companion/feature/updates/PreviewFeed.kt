@@ -59,6 +59,30 @@ internal fun checkDue(now: Long, last: Long, later: Long): Boolean {
 
 internal class FeedUnavailable : IOException()
 
+/** Only reuse the exact release from the current authenticated manifest.
+ * The caller also checks Android package identity and signing certificates. */
+internal fun PreviewRelease.cachedPackage(directory: File): File? {
+    validate()
+    val apk = File(directory, "$sha256.apk")
+    if (!apk.isFile) return null
+    if (apk.length() == bytes) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().buffered().use { input ->
+            val buffer = ByteArray(65536)
+            var total = 0L
+            while (total <= bytes) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                digest.update(buffer, 0, count)
+            }
+            if (total == bytes && digest.digest().joinToString("") { "%02x".format(it) } == sha256) return apk
+        }
+    }
+    apk.delete()
+    return null
+}
+
 // Both requests are relative to the selected authenticated Hub. A manifest
 // cannot provide a URL, choose a file name, or redirect the authenticated client.
 internal class PreviewFeed(origin: HttpUrl, client: OkHttpClient) {

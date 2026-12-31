@@ -44,6 +44,9 @@ fun HomeScreen(
     /** Runner version-skew banner state; null hides the banner (slice C-②). */
     runnerSkewChrome: RunnerSkewChrome? = null,
     /** null ⇒ no export entry in the session actions sheet (tests / previews). */
+    onKnowledge: ((String, String) -> Unit)? = null,
+    onWorkbench: (() -> Unit)? = null,
+    onDevices: (() -> Unit)? = null,
     sessionExport: SessionExportSupport? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -61,7 +64,7 @@ fun HomeScreen(
                 connectionStatus = state.connectionStatus,
                 searchExpanded = searchExpanded,
                 searchQuery = state.searchQuery,
-                onOpenSearch = { searchExpanded = true },
+                grouped = state.grouped,
                 onSearchQueryChange = viewModel::setSearchQuery,
                 onCloseSearch = {
                     viewModel.setSearchQuery("")
@@ -83,6 +86,11 @@ fun HomeScreen(
                 onOpenSession = onOpenSession,
                 modifier = Modifier.fillMaxSize(),
                 onNewSession = onNewSession,
+                searchExpanded = searchExpanded,
+                onOpenSearch = { searchExpanded = true },
+                onKnowledge = onKnowledge,
+                onWorkbench = onWorkbench,
+                onDevices = onDevices,
                 sessionExport = sessionExport,
             )
         }

@@ -788,7 +788,8 @@ internal fun AnnotatedString.Builder.appendLink(node: Link, ctx: InlineContext) 
     // an allowlisted extension).
 
     // Explicit [label](relative/file.ext) → session file viewer.
-    val filePath = MarkdownTransforms.rewriteExplicitLinkTarget(destination)
+    val filePath = localAttachmentLink(destination, ctx.media.workspacePath())
+        ?: MarkdownTransforms.rewriteExplicitLinkTarget(destination)
     if (filePath != null) {
         val listener = LinkInteractionListener { ctx.handler.onFilePath(filePath, null) }
         withLink(LinkAnnotation.Clickable("hapi-file:$filePath", ctx.linkStyles, listener)) {

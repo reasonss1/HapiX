@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -56,7 +55,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -71,9 +69,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -88,7 +86,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.hapi.companion.R
 import app.hapi.companion.feature.chat.composer.Mentions
@@ -113,7 +111,7 @@ import kotlinx.coroutines.launch
  * Inventory (mirrors the web sidebar semantics):
  * - amber "Offline · updated …" notice with Retry over snapshot data (only a
  *   failed refresh; transient SSE states are a quiet top-bar subtitle shown
- *   after 2s), pull-to-refresh, empty state and no-search-results state;
+ *   after 2s), silent sync, empty state and no-search-results state;
  *   search and filters live in the home toolbar;
  * - duplicate agent-session views are collapsed and fresh "new session"
  *   stubs hidden (ViewModel pipeline, web sidebar parity);
@@ -150,12 +148,18 @@ fun SessionListScreen(
     modifier: Modifier = Modifier,
     /** Optional new-session shortcut in the bottom bar. */
     onNewSession: (() -> Unit)? = null,
+    onOpenSearch: (() -> Unit)? = null,
+    searchExpanded: Boolean = false,
     /** null ⇒ no export entry in the actions sheet (tests / previews). */
+    onKnowledge: ((String, String) -> Unit)? = null,
+    onWorkbench: (() -> Unit)? = null,
+    onDevices: (() -> Unit)? = null,
     sessionExport: SessionExportSupport? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
     // Compose restores saved state by position, not by rememberSaveable inputs.
     var closed by key(viewModel.hubKey) { rememberSaveable { mutableStateOf(arrayListOf<String>()) } }
+    val hasDock = (onNewSession != null || onOpenSearch != null) && !state.isSearching && !searchExpanded
     val cursorGate by viewModel.cursorReopenGate.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -168,22 +172,19 @@ fun SessionListScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.followHome() }
+    }
     DisposableEffect(viewModel, context, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshTimeZone()
-        }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) viewModel.refreshTimeZone()
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
         ContextCompat.registerReceiver(
             context, receiver, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        viewModel.start()
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
             context.unregisterReceiver(receiver)
             viewModel.stop()
         }
@@ -193,6 +194,7 @@ fun SessionListScreen(
         viewModel.errors.collect { error ->
             val label = context.getString(
                 when (error) {
+                    SessionListError.FilterSaveFailed -> R.string.sessions_error_filter_save
                     is SessionListError.PinFailed -> R.string.sessions_error_pin
                     is SessionListError.ArchiveFailed -> R.string.sessions_error_archive
                     is SessionListError.RenameFailed -> R.string.sessions_error_rename
@@ -227,9 +229,7 @@ fun SessionListScreen(
             if (state.isOffline) {
                 OfflineNotice(lastRefreshedAt = state.lastRefreshedAt, onRetry = viewModel::refresh)
             }
-            PullToRefreshBox(
-                isRefreshing = state.isRefreshing,
-                onRefresh = viewModel::refresh,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -243,12 +243,14 @@ fun SessionListScreen(
                             isOffline = state.isOffline,
                             hasDateFilter = state.dateRange != null,
                             hasFilters = state.hasActiveFilters,
+                            onlyHistory = !state.hasActiveFilters && state.dateActivityEpochDays.isNotEmpty(),
                         )
                     }
                 } else {
                     SessionRows(
                         rows = state.rows,
-                        hasDock = onNewSession != null && !state.isSearching,
+                        onArchive = viewModel::archiveSession,
+                        hasDock = hasDock,
                         grouped = state.grouped && !state.isSearching,
                         closed = closed,
                         onToggleFolder = { key -> closed = ArrayList(if (key in closed) closed - key else closed + key) },
@@ -266,37 +268,40 @@ fun SessionListScreen(
                 }
             }
         }
-        if (onNewSession != null && !state.isSearching) {
+        if (hasDock) {
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp),
                 shape = RoundedCornerShape(36.dp), shadowElevation = 7.dp,
                 color = MaterialTheme.colorScheme.surface,
             ) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        onClick = { viewModel.setGrouped(false) },
-                        modifier = Modifier.semantics { selected = !state.grouped }.testTag("home-topics"),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_sym_chat_bubble), null, Modifier.size(18.dp),
-                            tint = if (!state.grouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
-                        Spacer(Modifier.width(5.dp))
-                        Text(stringResource(R.string.home_topics),
-                            color = if (!state.grouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (!state.grouped) FontWeight.Bold else FontWeight.Normal)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onOpenSearch != null) {
+                        val search = stringResource(R.string.sessions_search_open)
+                        DockItem(
+                            R.drawable.ic_sym_search, R.string.files_tab_search, "home-search", false,
+                            Modifier.weight(1f).semantics { contentDescription = search }, onOpenSearch,
+                        )
                     }
-                    FilledIconButton(onClick = onNewSession, modifier = Modifier.padding(horizontal = 6.dp)) {
-                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.new_session_fab))
+                    if (onWorkbench != null) {
+                        DockItem(R.drawable.ic_sym_assignment, R.string.desk_title, "home-desk", false, Modifier.weight(1f), onWorkbench)
                     }
-                    TextButton(
-                        onClick = { viewModel.setGrouped(true) },
-                        modifier = Modifier.semantics { selected = state.grouped }.testTag("home-projects"),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_topic_folder), null, Modifier.size(18.dp),
-                            tint = if (state.grouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
-                        Spacer(Modifier.width(5.dp))
-                        Text(stringResource(R.string.home_projects),
-                            color = if (state.grouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (state.grouped) FontWeight.Bold else FontWeight.Normal)
+                    if (onNewSession != null) {
+                        FilledIconButton(onClick = onNewSession, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.new_session_fab))
+                        }
+                    }
+                    val nextView = stringResource(if (state.grouped) R.string.home_topics else R.string.home_projects)
+                    DockItem(
+                        if (state.grouped) R.drawable.ic_topic_folder else R.drawable.ic_sym_chat_bubble,
+                        if (state.grouped) R.string.home_projects else R.string.home_topics,
+                        if (state.grouped) "home-projects" else "home-topics",
+                        true, Modifier.weight(1f), click = viewModel::toggleGrouped, clickLabel = nextView,
+                    )
+                    if (onDevices != null) {
+                        DockItem(R.drawable.ic_devices, R.string.desk_devices, "home-devices", false, Modifier.weight(1f), onDevices)
                     }
                 }
             }
@@ -342,6 +347,12 @@ fun SessionListScreen(
             onRename = {
                 renameRow = row
                 sheetRow = null
+            },
+            onKnowledge = onKnowledge?.let { show ->
+                {
+                    sheetRow = null
+                    show(row.id, row.title)
+                }
             },
             onExport = {
                 exportSessionId = row.id
@@ -413,6 +424,7 @@ fun SessionListScreen(
 @Composable
 private fun SessionRows(
     rows: List<SessionRowUi>,
+    onArchive: ((String) -> Unit)? = null,
     grouped: Boolean = true,
     hasDock: Boolean = false,
     closed: List<String> = emptyList(),
@@ -454,7 +466,7 @@ private fun SessionRows(
                         meta = label,
                     )
                 } else row
-                SessionRow(display, onOpen, onLongPress)
+                SessionRow(display, onOpen, onLongPress, onArchive)
             }
         }
         sessionRows(pinned)
@@ -477,7 +489,7 @@ private fun SessionRows(
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                         onToggleFolder(key)
-                    }.semantics { stateDescription = status }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    }.semantics { stateDescription = status }.padding(horizontal = 22.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(painterResource(if (expanded) R.drawable.ic_sym_expand_more else R.drawable.ic_sym_chevron_right),
@@ -508,7 +520,7 @@ private fun SectionHeader(text: String) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp),
     )
 }
 
@@ -519,9 +531,21 @@ private val PRESENCE_GREEN = Color(0xFF34C759)
 /** Tailwind blue-400, web's background-work colour in both themes. */
 private val PRESENCE_BLUE = Color(0xFF60A5FA)
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SessionRow(
+    row: SessionRowUi,
+    onOpen: (String) -> Unit,
+    onLongPress: (SessionRowUi) -> Unit,
+    onArchive: ((String) -> Unit)? = null,
+) {
+    SwipeArchiveRow(row, onArchive) {
+        SessionRowContent(row, onOpen, onLongPress)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SessionRowContent(
     row: SessionRowUi,
     onOpen: (String) -> Unit,
     onLongPress: (SessionRowUi) -> Unit,
@@ -537,11 +561,6 @@ internal fun SessionRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("session-row-" + row.id)
-            // Without a horizontal drag consumer, a swipe ending inside a wide
-            // row can still be interpreted as a tap. Leave vertical scroll alone.
-            .pointerInput(row.id) {
-                detectHorizontalDragGestures { change, _ -> change.consume() }
-            }
             .background(if (pin == null) MaterialTheme.colorScheme.surface else
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
             .combinedClickable(
@@ -549,7 +568,7 @@ internal fun SessionRow(
                 onLongClick = { onLongPress(row) },
             )
             .semantics(mergeDescendants = true) { if (row.unread) stateDescription = unreadLabel }
-            .padding(start = 16.dp),
+            .padding(start = 22.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The agent owns a two-line-tall leading column; its presence badge
@@ -571,20 +590,35 @@ internal fun SessionRow(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                MetaLine(row, pin)
+                MetaLine(row)
                 row.runningJob?.let { AttachedJobLine(it) }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
-        IconButton(
-            onClick = { onLongPress(row) },
-            modifier = Modifier.testTag("session-menu-" + row.id),
+        // Reuse the menu column so the pin never shortens the title or metadata.
+        Column(
+            modifier = if (pin == null) Modifier else Modifier.align(Alignment.Top).padding(top = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                painterResource(R.drawable.ic_sym_more_horiz),
-                contentDescription = stringResource(R.string.sessions_more_actions, row.title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (pin != null) {
+                Icon(
+                    painterResource(R.drawable.ic_push_pin),
+                    contentDescription = stringResource(pin),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp).rotate(if (summary.globalPinned == true) 0f else 35f)
+                        .testTag("session-pin-" + row.id),
+                )
+            }
+            IconButton(
+                onClick = { onLongPress(row) },
+                modifier = Modifier.testTag("session-menu-" + row.id),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_sym_more_horiz),
+                    contentDescription = stringResource(R.string.sessions_more_actions, row.title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -784,29 +818,14 @@ private fun TitleLine(row: SessionRowUi) {
 // when it disambiguates). Attention (pending requests) and todo progress sit
 // trailing on this last line; routine activity lives on the icon badge.
 @Composable
-private fun MetaLine(row: SessionRowUi, pin: Int?) {
+private fun MetaLine(row: SessionRowUi) {
     val summary = row.summary
     val meta = row.subtitle?.takeIf { it.isNotBlank() }
         ?: listOfNotNull(row.meta, row.machine?.let { machineFilterLabel(it) }).joinToString(" · ")
     val hasPending = summary.pendingRequestsCount > 0
     val todoProgress = summary.todoProgress
-    if (meta.isEmpty() && !hasPending && todoProgress == null && pin == null) return
+    if (meta.isEmpty() && !hasPending && todoProgress == null) return
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (pin != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(5.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 5.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_push_pin), contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text(stringResource(pin), style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-            }
-            Spacer(Modifier.width(6.dp))
-        }
         Text(
             text = meta,
             // bodySmall, not labelSmall: the meta carries the project scan
@@ -945,9 +964,7 @@ private fun SearchEmptyState(query: String) {
 }
 
 @Composable
-private fun EmptyState(hasLoaded: Boolean, isOffline: Boolean, hasDateFilter: Boolean = false, hasFilters: Boolean = false) {
-    // verticalScroll keeps the pull-to-refresh gesture available even though
-    // there is nothing to scroll.
+private fun EmptyState(hasLoaded: Boolean, isOffline: Boolean, hasDateFilter: Boolean, hasFilters: Boolean, onlyHistory: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -961,6 +978,7 @@ private fun EmptyState(hasLoaded: Boolean, isOffline: Boolean, hasDateFilter: Bo
                 when {
                     !hasLoaded && !isOffline -> R.string.sessions_empty_loading_title
                     isOffline -> R.string.sessions_empty_offline_title
+                    onlyHistory -> R.string.sessions_no_active_title
                     hasDateFilter -> R.string.sessions_time_filter_empty_title
                     hasFilters -> R.string.sessions_filter_empty_title
                     else -> R.string.sessions_empty_title
@@ -974,6 +992,7 @@ private fun EmptyState(hasLoaded: Boolean, isOffline: Boolean, hasDateFilter: Bo
                 when {
                     !hasLoaded && !isOffline -> R.string.sessions_empty_loading_hint
                     isOffline -> R.string.sessions_empty_offline_hint
+                    onlyHistory -> R.string.sessions_no_active_hint
                     hasDateFilter -> R.string.sessions_time_filter_empty_hint
                     hasFilters -> R.string.sessions_filter_empty_hint
                     else -> R.string.sessions_empty_hint
@@ -1003,6 +1022,7 @@ internal fun SessionActionsSheet(
     onReopen: () -> Unit,
     onDelete: () -> Unit,
     onMarkRead: () -> Unit = {},
+    onKnowledge: (() -> Unit)? = null,
     onExport: () -> Unit = {},
     /** Cursor reopen gate reason (missing/checking) — disables the entry. */
     reopenDisabledReason: String? = null,
@@ -1012,24 +1032,13 @@ internal fun SessionActionsSheet(
     val summary = row.summary
     var confirmingArchive by remember(row.id) { mutableStateOf(false) }
     if (confirmingArchive) {
-        AlertDialog(
-            onDismissRequest = { confirmingArchive = false },
-            title = { Text(stringResource(R.string.sessions_archive_title)) },
-            text = { Text(stringResource(R.string.sessions_archive_message, row.title)) },
-            dismissButton = {
-                TextButton(onClick = { confirmingArchive = false }) { Text(stringResource(R.string.sessions_cancel)) }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (confirmingArchive) {
-                            confirmingArchive = false
-                            onArchive()
-                        }
-                    },
-                    modifier = Modifier.testTag("session-confirm-archive"),
-                ) {
-                    Text(stringResource(R.string.sessions_action_archive), color = MaterialTheme.colorScheme.error)
+        ArchiveConfirmation(
+            title = row.title,
+            dismiss = { confirmingArchive = false },
+            confirm = {
+                if (confirmingArchive) {
+                    confirmingArchive = false
+                    onArchive()
                 }
             },
         )
@@ -1058,13 +1067,13 @@ internal fun SessionActionsSheet(
         }
         SheetAction(stringResource(R.string.sessions_action_rename), onClick = onRename)
         SheetAction(stringResource(R.string.sessions_action_copy_reference), onClick = onCopyReference)
+        onKnowledge?.let { SheetAction(stringResource(R.string.knowledge_title), onClick = it) }
         SheetAction(stringResource(R.string.sessions_action_export), onClick = onExport)
         // Web `SessionActionMenu`: Archive follows `canArchive` (connected, or a
         // CLI still owns the row by lifecycle — the hub takes those split-brain
         // rows on purpose, #916 / #1820); Reopen and Delete follow `!active` on
         // their own, and Delete is never offered on a running session (409).
-        val liveAgent = summary.metadata?.lifecycleState.let { it == "running" || it == "idle" }
-        if (summary.active || liveAgent) {
+        if (summary.canArchiveTopic()) {
             SheetAction(stringResource(R.string.sessions_action_archive), destructive = true) { confirmingArchive = true }
         }
         if (!summary.active) {
@@ -1172,5 +1181,28 @@ private fun SessionRowsPreview() {
                 onLongPress = {},
             )
         }
+    }
+}
+
+@Composable
+private fun DockItem(
+    icon: Int,
+    label: Int,
+    tag: String,
+    active: Boolean,
+    modifier: Modifier,
+    click: () -> Unit,
+    clickLabel: String? = null,
+) {
+    val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier.semantics { selected = active }.testTag(tag).heightIn(min = 48.dp)
+            .clickable(onClickLabel = clickLabel, onClick = click).padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = color)
+        Text(stringResource(label), color = color, style = MaterialTheme.typography.labelSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
     }
 }

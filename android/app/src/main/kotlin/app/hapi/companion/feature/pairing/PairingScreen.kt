@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.feature.passkey.passkeyIssueText
 
 /**
@@ -47,76 +48,91 @@ fun PairingScreen(
     onSwitchToPrefilledHub: () -> Unit,
     onDismissPrefill: () -> Unit,
     onDismissError: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+    PairingPage(onBack, state !is PairingUiState.Validating) {
+        if (notice != null) {
+            NoticeCard(text = notice, onDismiss = onDismissNotice)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.ic_hapix), null, Modifier.size(44.dp),
+            )
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = stringResource(R.string.pairing_title),
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.pairing_intro),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.pairing_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+
+        if (prefill != null) {
+            PrefillConfirmCard(
+                prefill = prefill,
+                validating = state is PairingUiState.Validating,
+                onPair = onPairPrefill,
+                onSwitch = onSwitchToPrefilledHub,
+                onDismiss = onDismissPrefill,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        PairingStatus(state = state, onDismissError = onDismissError)
+
+        Button(
+            onClick = onScanQr,
+            enabled = state !is PairingUiState.Validating,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            if (notice != null) {
-                NoticeCard(text = notice, onDismiss = onDismissNotice)
-                Spacer(modifier = Modifier.height(16.dp))
-            }
+            Text(stringResource(R.string.pairing_scan_qr))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onManualEntry,
+            enabled = state !is PairingUiState.Validating,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.pairing_manual_entry))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(
+            onClick = onPasskeySignIn,
+            enabled = state !is PairingUiState.Validating,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.pairing_passkey_entry))
+        }
+        app.hapi.companion.ui.components.PrivacyPolicyLink()
+    }
+}
 
-            Text(
-                text = stringResource(R.string.pairing_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.pairing_intro),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.pairing_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (prefill != null) {
-                PrefillConfirmCard(
-                    prefill = prefill,
-                    validating = state is PairingUiState.Validating,
-                    onPair = onPairPrefill,
-                    onSwitch = onSwitchToPrefilledHub,
-                    onDismiss = onDismissPrefill,
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-
-            PairingStatus(state = state, onDismissError = onDismissError)
-
-            Button(
-                onClick = onScanQr,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
+/** Keep Back reachable above the scrollable form, including while typing. */
+@Composable
+internal fun PairingPage(onBack: (() -> Unit)?, enabled: Boolean, content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (onBack != null) PageBackButton(onBack, R.string.pairing_back, enabled)
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(stringResource(R.string.pairing_scan_qr))
+                content()
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onManualEntry,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.pairing_manual_entry))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            TextButton(
-                onClick = onPasskeySignIn,
-                enabled = state !is PairingUiState.Validating,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.pairing_passkey_entry))
-            }
-            app.hapi.companion.ui.components.PrivacyPolicyLink()
         }
     }
 }

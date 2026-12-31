@@ -1,30 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Status-bar optical master: symmetric face plus simplified <> handoff ports. -->
+<!-- Geometry shared with web/public/icon.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M7.2,5.3H16.8A2.9,2.9 0,0 1,19.7 8.2V15.8A2.9,2.9 0,0 1,16.8 18.7H7.2A2.9,2.9 0,0 1,4.3 15.8V8.2A2.9,2.9 0,0 1,7.2 5.3Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.8" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M3.7,9.7L1.6,12L3.7,14.3M20.3,9.7L22.4,12L20.3,14.3"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="1.5" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M7.3,10A1.2,1.2 0,1 0,9.7 10A1.2,1.2 0,1 0,7.3 10ZM14.3,10A1.2,1.2 0,1 0,16.7 10A1.2,1.2 0,1 0,14.3 10Z" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M7.4,14Q12,17.7 16.6,14"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="1.6" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="64" android:viewportHeight="64">
+    <group android:scaleX="1.22" android:scaleY="1.22" android:translateX="-7.040" android:translateY="-7.040">
+        <path android:fillColor="#FFFFFF" android:pathData="M10 15h8v13h13l-8-13h9.5l10 17-10 17H23l8-13H18v13h-8Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M45 15h9.5l-9 14.5L41 22Zm.5 19.5 9 14.5H45l-4-7Z" />
+    </group>
 </vector>

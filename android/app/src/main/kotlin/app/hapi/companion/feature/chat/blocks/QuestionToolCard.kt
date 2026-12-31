@@ -204,7 +204,14 @@ internal fun QuestionAnswerFormView(
 
     Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val field = form.fields.getOrNull(index)
-        FormHeader(field?.header, index, form.fields.size, openDetails, requestId)
+        val pending = tool.permission
+        FormHeader(
+            field?.header, index, form.fields.size, openDetails, requestId,
+            interactive = interactive,
+            onDismiss = if (form.canDismiss && pending?.status == "pending" && pending.id == requestId) {
+                { onSubmit(PermissionAction.Deny) }
+            } else null,
+        )
         if (field == null) {
             Text(
                 stringResource(R.string.chat_question_unavailable),
@@ -355,7 +362,10 @@ internal fun QuestionAnswerFormView(
 }
 
 @Composable
-private fun FormHeader(header: String?, index: Int, count: Int, openDetails: (() -> Unit)?, requestId: String) {
+private fun FormHeader(
+    header: String?, index: Int, count: Int, openDetails: (() -> Unit)?, requestId: String,
+    interactive: Boolean, onDismiss: (() -> Unit)?,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painterResource(R.drawable.ic_help_outline), contentDescription = null,
@@ -377,6 +387,14 @@ private fun FormHeader(header: String?, index: Int, count: Int, openDetails: (()
                     .clearAndSetSemantics { contentDescription = a11y }
                     .testTag("question-progress"),
             )
+        }
+        if (onDismiss != null) {
+            TextButton(
+                onClick = onDismiss, enabled = interactive,
+                modifier = Modifier.testTag("question-dismiss"),
+            ) {
+                Text(stringResource(R.string.notif_action_dismiss))
+            }
         }
         if (openDetails != null) {
             TextButton(onClick = openDetails, modifier = Modifier.testTag("question-details-$requestId")) {

@@ -34,7 +34,7 @@ import kotlinx.coroutines.test.runCurrent
 
 // ------------------------------------------------------------------ fakes --
 
-private class FakeSessionStore : SessionListStore {
+internal class FakeSessionStore : SessionListStore {
     val backing = MutableStateFlow<List<SessionSummary>>(emptyList())
     override val sessions: StateFlow<List<SessionSummary>> = backing
     val calls = MutableStateFlow<List<String>>(emptyList())
@@ -117,7 +117,7 @@ private class FakeSessionStore : SessionListStore {
     }
 }
 
-private class FakeMachineStore : MachineListStore {
+internal class FakeMachineStore : MachineListStore {
     val backing = MutableStateFlow<List<Machine>>(emptyList())
     override val machines: StateFlow<List<Machine>> = backing
     var refreshes = 0
@@ -200,7 +200,8 @@ private fun TestScope.buildViewModel(
     zoneProvider: () -> ZoneId = { ZoneId.of("UTC") },
     connection: MutableStateFlow<ConnectionState> = MutableStateFlow(ConnectionState(ConnectionState.Phase.Connected)),
     cursorProbe: (suspend (String) -> app.hapi.protocol.wire.CursorChatStoreStatus)? = null,
-    orderStore: SessionListOrderStore = InMemorySessionListOrderStore(),
+    // Most list/search fixtures exercise inactive sessions as well as live ones.
+    orderStore: SessionListOrderStore = InMemorySessionListOrderStore(initialStatus = SessionListStatus.All),
 ): Triple<SessionListViewModel, FakeSessionStore, FakeMachineStore> {
     val viewModel = SessionListViewModel(
         sessionStore = sessions,
@@ -220,6 +221,54 @@ private fun TestScope.buildViewModel(
 // ------------------------------------------------------------------ tests --
 
 class SessionListViewModelTest {
+    @Test fun archiveRechecksLatestStatusAndIdBeforeSubmitting() = runTest {
+        val (model, sessions) = buildViewModel()
+        val active = summary("selected", active = true)
+        val archived = active.copy(metadata = active.metadata!!.copy(lifecycleState = "archived"))
+        sessions.set(active)
+        model.archiveSession("selected")
+        sessions.set(archived)
+        runCurrent()
+        assertTrue(sessions.calls.value.isEmpty())
+        sessions.set(summary("other", active = true))
+        model.archiveSession("selected")
+        runCurrent()
+        assertTrue(sessions.calls.value.isEmpty())
+        sessions.set(active)
+        model.archiveSession("selected")
+        runCurrent()
+        assertEquals(listOf("archive:selected"), sessions.calls.value)
+    }
+
+    @Test
+    fun `foreground auto sync handles reconnects and stops when backgrounded`() = runTest {
+        val connection = MutableStateFlow(ConnectionState(ConnectionState.Phase.Connected))
+        val (model, store) = buildViewModel(connection = connection)
+        fun reads() = store.calls.value.count { it == "refresh" }
+        val watching = backgroundScope.launch { model.followHome() }
+        runCurrent()
+        assertEquals(1, reads())
+        assertFalse(model.uiState.value.isRefreshing)
+        advanceTimeBy(61_000)
+        runCurrent()
+        assertEquals(1, reads())
+        connection.value = ConnectionState(ConnectionState.Phase.Backoff)
+        runCurrent()
+        connection.value = ConnectionState(ConnectionState.Phase.Connected)
+        runCurrent()
+        assertEquals(2, reads())
+        watching.cancel()
+        runCurrent()
+        connection.value = ConnectionState(ConnectionState.Phase.Connecting)
+        runCurrent()
+        connection.value = ConnectionState(ConnectionState.Phase.Connected)
+        runCurrent()
+        assertEquals(2, reads())
+        backgroundScope.launch { model.followHome() }
+        runCurrent()
+        assertEquals(3, reads())
+    }
+
     @Test
     fun `transient connection status appears only after the reveal delay and keeps its clock across phases`() = runTest {
         val connection = MutableStateFlow(ConnectionState(ConnectionState.Phase.Connected))
@@ -265,7 +314,7 @@ class SessionListViewModelTest {
     }
 
     @Test
-    fun `status and unread filters keep the open session and a running job counts as live`() = runTest {
+    fun `status hides old selections and a running job counts as live`() = runTest {
         val (viewModel, sessions) = buildViewModel()
         val job = AttachedJob(key = "k", label = "Import", heartbeatAt = 0, startedAt = 0, updatedAt = 0)
         sessions.set(
@@ -273,25 +322,47 @@ class SessionListViewModelTest {
             summary("stopped", updatedAt = 2),
             summary("idle-job", updatedAt = 1).copy(attachedJob = job),
         )
-        viewModel.uiState.first { it.rows.size == 3 }
+        assertTrue(viewModel.uiState.first { it.rows.size == 3 }.hasActiveFilters)
 
         viewModel.setStatusFilter(SessionListStatus.Active)
         val active = viewModel.uiState.first { it.statusFilter == SessionListStatus.Active }
         assertEquals(setOf("live", "idle-job"), active.rows.map { it.id }.toSet(), "A running job is live work (web #1404)")
-        assertTrue(active.hasActiveFilters)
+        assertFalse(active.hasActiveFilters)
 
         viewModel.setStatusFilter(SessionListStatus.Archived)
         assertEquals(listOf("stopped"), viewModel.uiState.first { it.statusFilter == SessionListStatus.Archived }.rows.map { it.id })
         viewModel.setUnreadOnly(true)
         assertTrue(viewModel.uiState.first { it.unreadOnly }.rows.isEmpty(), "Archived and unread: nothing matches")
         viewModel.onSessionOpened("live")
-        assertEquals(listOf("live"), viewModel.uiState.first { it.rows.isNotEmpty() }.rows.map { it.id }, "The open session never disappears")
+        runCurrent()
+        assertTrue(viewModel.uiState.value.rows.isEmpty(), "The last selection cannot bypass Show")
 
         viewModel.clearFilters()
         val cleared = viewModel.uiState.first { !it.hasActiveFilters }
-        assertEquals(SessionListStatus.All, cleared.statusFilter)
+        assertEquals(SessionListStatus.Active, cleared.statusFilter)
         assertFalse(cleared.unreadOnly)
-        assertEquals(3, cleared.rows.size)
+        assertEquals(setOf("live", "idle-job"), cleared.rows.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `home remembers visibility on recreation and archived selections stay hidden on reset`() = runTest {
+        val prefs = InMemorySessionListOrderStore()
+        val (home, sessions) = buildViewModel(orderStore = prefs)
+        val archived = summary("past", pinned = true)
+        sessions.set(summary("live", active = true), archived)
+        assertEquals(listOf("live"), home.uiState.first { it.hasLoaded }.rows.map { it.id })
+        home.setStatusFilter(SessionListStatus.All)
+        home.setStatusFilter(SessionListStatus.Archived)
+        home.onSessionOpened("past")
+        val next = buildViewModel(sessions = sessions, orderStore = prefs).first
+        assertEquals(listOf("past"), next.uiState.first { it.statusFilter == SessionListStatus.Archived }.rows.map { it.id })
+        home.clearFilters()
+        assertEquals(listOf("live"), home.uiState.first { it.statusFilter == SessionListStatus.Active }.rows.map { it.id })
+        assertEquals(SessionListStatus.Active, prefs.statusFilter.value)
+        sessions.set(archived)
+        val empty = home.uiState.first { it.hasLoaded && it.rows.isEmpty() }
+        assertEquals(SessionListStatus.Active, empty.statusFilter)
+        assertTrue(empty.dateActivityEpochDays.isNotEmpty())
     }
 
     @Test
@@ -302,9 +373,13 @@ class SessionListViewModelTest {
             summary("new-stopped", name = "Review new").copy(createdAt = 1, lastUserMessageAt = 200),
             summary("pinned-stopped", name = "Review pinned", pinned = true),
         )
+        val defaults = viewModel.uiState.first { it.hasLoaded }
+        assertEquals(listOf("old-live"), defaults.rows.map { it.id })
+        assertFalse(defaults.isCustomized)
+        viewModel.setStatusFilter(SessionListStatus.All)
         val initial = viewModel.uiState.first { it.rows.size == 3 }
         assertEquals(listOf("pinned-stopped", "old-live", "new-stopped"), initial.rows.map { it.id })
-        assertFalse(initial.isCustomized)
+        assertTrue(initial.isCustomized)
 
         viewModel.setActiveFirst(false)
         val inputOrder = viewModel.uiState.first { !it.order.activeFirst }
@@ -313,20 +388,22 @@ class SessionListViewModelTest {
         val created = viewModel.uiState.first { it.order.sort == SessionListSort.Created }
         assertEquals(listOf("pinned-stopped", "old-live", "new-stopped"), created.rows.map { it.id })
         assertTrue(created.isCustomized)
-        assertFalse(created.hasActiveFilters, "Ordering is a preference, not a filter")
         viewModel.clearFilters()
-        assertEquals(SessionListSort.Created, viewModel.uiState.value.order.sort, "Reset clears filters only")
+        val reset = viewModel.uiState.first { !it.hasActiveFilters }
+        assertEquals(SessionListSort.Created, reset.order.sort, "Reset clears filters only")
+        assertTrue(reset.isCustomized)
+        viewModel.setStatusFilter(SessionListStatus.All)
 
         // Search keeps relevance with the base order as tie-break, as on web.
         viewModel.setActiveFirst(true)
         viewModel.setSearchQuery("Review")
-        val searched = viewModel.uiState.first { it.isSearching && it.order.activeFirst }
+        val searched = viewModel.uiState.first { it.isSearching && it.order.activeFirst && it.rows.size == 3 }
         assertEquals(listOf("pinned-stopped", "new-stopped", "old-live"), searched.rows.map { it.id })
     }
 
     @Test
     fun `the share picker's base order ignores liveness`() = runTest {
-        val (viewModel, sessions) = buildViewModel(orderStore = InMemorySessionListOrderStore(SessionListOrder.Base))
+        val (viewModel, sessions) = buildViewModel(orderStore = InMemorySessionListOrderStore.forSharePicker())
         sessions.set(
             summary("old-live", active = true).copy(lastUserMessageAt = 100),
             summary("new-stopped").copy(lastUserMessageAt = 200),
@@ -338,9 +415,9 @@ class SessionListViewModelTest {
     fun `reset clears machine and date filters while preserving search`() = runTest {
         val (viewModel, sessions) = buildViewModel()
         sessions.set(
-            summary("one", name = "Matching session", machineId = "m1"),
-            summary("two", name = "Matching session", machineId = "m2"),
-            summary("three", name = "Other", machineId = "m2"),
+            summary("one", active = true, name = "Matching session", machineId = "m1"),
+            summary("two", active = true, name = "Matching session", machineId = "m2"),
+            summary("three", active = true, name = "Other", machineId = "m2"),
         )
         viewModel.uiState.first { it.rows.size == 3 }
         viewModel.setMachineFilter("m1")

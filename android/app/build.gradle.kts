@@ -99,9 +99,9 @@ android {
         applicationId = "run.hapi.companion"
         minSdk = 26
         targetSdk = 36
-        versionCode = if (providers.gradleProperty("hapixPreview").orNull == "true") 3 else gitCommitCount ?: 1
+        versionCode = if (providers.gradleProperty("hapixPreview").orNull == "true") 7 else gitCommitCount ?: 1
         // Tracks the hapi CLI/hub release train.
-        versionName = providers.gradleProperty("hapiVersionName").orElse("0.37.30").get()
+        versionName = providers.gradleProperty("hapiVersionName").orElse("0.37.34").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

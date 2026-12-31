@@ -202,11 +202,11 @@ object FileDownloads {
     const val FALLBACK_MIME = "application/octet-stream"
 
     /**
-     * Web viewer parity (`file.tsx`): image extensions get their real mime,
+     * Web viewer parity (`file.tsx`): images and documents get their real mime,
      * everything else downloads as `application/octet-stream`.
      */
     fun downloadMimeType(path: String): String =
-        FileViewerViewModel.imageMimeType(path) ?: FALLBACK_MIME
+        FileViewerViewModel.imageMimeType(path) ?: documentMime(path) ?: FALLBACK_MIME
 
     /**
      * Writes [bytes] to the SAF-chosen [uri] (openOutputStream on IO

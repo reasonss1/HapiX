@@ -230,3 +230,21 @@ val DIRECT_KEY_PAGES: Map<String, List<QuickInput>> = linkedMapOf(
 
 /** Page ids in display order (web `DIRECT_KEY_PAGE_IDS`). */
 val DIRECT_KEY_PAGE_IDS: List<String> = DIRECT_KEY_PAGES.keys.toList()
+
+internal fun needsTerminalReview(text: String): Boolean =
+    text.any { it.isISOControl() || it == '\u2028' || it == '\u2029' || it.category == CharCategory.FORMAT }
+
+internal fun visibleTerminalText(text: String): String = buildString {
+    text.forEach {
+        when {
+            it == '\n' -> append("↵\n")
+            it == '\r' -> append("␍")
+            it.isISOControl() || it.category == CharCategory.FORMAT || it == '\u2028' || it == '\u2029' ->
+                append("<U+" + it.code.toString(16).uppercase().padStart(4, '0') + ">")
+            else -> append(it)
+        }
+    }
+}
+
+internal val terminalFavorites = listOf("Esc", "Tab", "Ctrl", "←", "↑", "↓", "→", "Ctrl+C", "Alt", "⌫", "Enter")
+    .map { label -> DIRECT_KEY_PAGES.values.flatten().first { it.label == label } }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -56,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.feature.directorybrowser.RemoteDirectoryBrowserSheet
 import app.hapi.companion.feature.sessions.SessionListViewModel
 import app.hapi.companion.ui.components.AgentFlavorIcon
@@ -117,9 +117,7 @@ fun ShareScreen(
                     Text(stringResource(if (batch.canAsk) R.string.article_title else R.string.share_title),
                         style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 },
-                navigationIcon = { IconButton(onClick = { back() }, enabled = !locked) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.share_cancel))
-                } },
+                navigationIcon = { PageBackButton({ back() }, R.string.share_cancel, enabled = !locked) },
                 actions = {
                     Column {
                         IconButton(onClick = { hubMenu = true }, enabled = !locked && (ticket == null || ticket.hubUrl != hubUrl),

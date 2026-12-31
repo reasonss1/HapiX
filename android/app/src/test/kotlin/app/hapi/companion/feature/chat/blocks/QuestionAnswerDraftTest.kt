@@ -18,6 +18,29 @@ class QuestionAnswerDraftTest {
         permission = ToolPermission(id = "reply", status = status, presence = emptySet()),
     )
 
+    @Test fun dismissalRequiresAnExplicitNonBlockingRequest() {
+        fun dismissible(name: String, json: String) = QuestionAnswerForm(tool(name, json)).canDismiss
+        val optional = """{"isBlocking":false,"questions":[{"id":"one","required":true}]}"""
+        assertTrue(dismissible("request_user_input", optional))
+        assertTrue(dismissible("functions.request_user_input", optional))
+        for (other in listOf("AskUserQuestion", "CursorAskQuestion", "Bash")) {
+            assertFalse(dismissible(other, optional))
+        }
+        for (invalid in listOf("{}", "null", "[]", """{"isBlocking":true}""", """{"isBlocking":"false"}""",
+            """{"isBlocking":null}""", """{"isBlocking":0}""", """{"questions":[{"id":"one","required":false}]}""")) {
+            assertFalse(dismissible("request_user_input", invalid))
+        }
+    }
+
+    @Test fun onlyExplicitDismissalCountsAsSkippingTheQuestion() {
+        val question = tool("request_user_input", """{"isBlocking":false}""", "canceled")
+        fun state(value: ChatToolCall) = QuestionCardState.of(value, questionToolDetails(value), null)
+        assertEquals(QuestionCardState.Canceled, state(question))
+        val dismissed = question.copy(permission = question.permission!!.copy(decision = "denied"))
+        assertEquals(QuestionCardState.Skipped, state(dismissed))
+        assertEquals(QuestionCardState.Canceled, state(dismissed.copy(input = HapiJson.parseToJsonElement("{}"))))
+    }
+
     private val twoQuestions = tool(
         "AskUserQuestion",
         """{"questions":[{"header":"Target","question":"Where?","options":[{"label":"staging"},{"label":"prod"}]},""" +

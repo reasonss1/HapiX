@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Geometry shared with web/public/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp" android:height="36dp"
+    android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#0C1B30" android:pathData="M15,0H49Q64,0 64,15V49Q64,64 49,64H15Q0,64 0,49V15Q0,0 15,0Z" />
+    <group android:scaleX="1" android:scaleY="1" android:translateX="0.000" android:translateY="0.000">
+        <path android:fillColor="#F7FBFF" android:pathData="M10 15h8v13h13l-8-13h9.5l10 17-10 17H23l8-13H18v13h-8Z" />
+        <path android:fillColor="#47EFBB" android:pathData="M45 15h9.5l-9 14.5L41 22Zm.5 19.5 9 14.5H45l-4-7Z" />
+    </group>
+</vector>

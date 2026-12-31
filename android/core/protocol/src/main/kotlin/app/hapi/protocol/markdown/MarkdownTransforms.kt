@@ -272,6 +272,7 @@ object MarkdownTransforms {
         "prisma", "properties", "proto", "ps1", "puml", "py", "rb", "rs", "rst", "scss", "sh",
         "sql", "svelte", "svg", "swift", "tex", "toml", "ts", "tsv", "tsx", "txt", "vue", "webp",
         "xml", "yaml", "yml", "zsh",
+        "htm", "pdf", "xlsx", "xls", "ods", "doc", "docx", "ppt", "pptx",
     )
 
     /**

@@ -15,7 +15,7 @@
 
     <!-- Pairing (B-M1d) -->
     <string name="pairing_title">Сопряжение с хабом</string>
-    <string name="pairing_intro">HAPI размещается самостоятельно: ваши агенты кодинга работают на ваших машинах за хабом HAPI, которым управляете вы. Сопрягите это приложение с хабом, чтобы наблюдать за ними и управлять ими с телефона.</string>
+    <string name="pairing_intro">HapiX размещается самостоятельно: ваши агенты кодинга работают на ваших машинах за хабом HapiX, которым управляете вы. Сопрягите это приложение с хабом, чтобы наблюдать за ними и управлять ими с телефона.</string>
     <string name="pairing_hint">Отсканируйте QR-код «Companion app», который хаб печатает при запуске (с --relay), либо введите URL хаба и токен доступа вручную.</string>
     <string name="pairing_scan_qr">Сканировать QR-код</string>
     <string name="pairing_manual_entry">Ввести вручную</string>
@@ -43,7 +43,7 @@
     <!-- QR scan -->
     <string name="pairing_scan_title">Сканировать QR для сопряжения</string>
     <string name="pairing_scan_prompt">Наведите камеру на QR-код сопряжения</string>
-    <string name="pairing_scan_not_pairing_qr">Этот QR-код не является действительным HTTPS-кодом сопряжения HAPI. Отсканируйте один из двух QR-кодов, которые печатает хаб (Companion app или Web app).</string>
+    <string name="pairing_scan_not_pairing_qr">Этот QR-код не является действительным HTTPS-кодом сопряжения HapiX. Отсканируйте один из двух QR-кодов, которые печатает хаб (Companion app или Web app).</string>
     <string name="pairing_scan_again">Сканировать снова</string>
     <string name="pairing_scan_permission_rationale">Для сканирования QR-кода нужен доступ к камере. Можно также сопрячь вручную.</string>
     <string name="pairing_scan_grant_camera">Разрешить доступ к камере</string>
@@ -239,7 +239,7 @@
     <string name="channel_ready">Агент готов</string>
     <string name="channel_ready_desc">Агент завершил работу и ждёт ввода</string>
     <string name="channel_other">Другие уведомления</string>
-    <string name="channel_other_desc">Прочие обновления от HAPI</string>
+    <string name="channel_other_desc">Прочие обновления от HapiX</string>
     <string name="notif_action_allow">Разрешить</string>
     <string name="notif_action_deny">Отклонить</string>
     <string name="notif_action_reply">Ответить</string>
@@ -284,6 +284,9 @@
     <string name="sessions_view_status_active">Только активные</string>
     <string name="sessions_view_status_archived">Только архивные</string>
     <string name="sessions_view_unread_only">Только непрочитанные</string>
+    <string name="sessions_no_active_title">Нет активных сессий</string>
+    <string name="sessions_no_active_hint">Чтобы увидеть историю, выберите все сессии в фильтре.</string>
+    <string name="sessions_error_filter_save">Не удалось сохранить фильтр сессий.</string>
     <string name="sessions_filter_empty_title">Нет подходящих сессий</string>
     <string name="sessions_filter_empty_hint">Измените или сбросьте фильтры, чтобы увидеть больше сессий.</string>
     <string name="sessions_job_left">осталось %1$s</string>
@@ -440,7 +443,7 @@
     <string name="chat_history_rewind_confirm_description">Откатить эту сессию к этому месту?\nИстория диалога после этого момента будет удалена безвозвратно. Файлы изменены не будут.</string>
     <string name="chat_history_rewind_pending">Откат…</string>
     <string name="chat_history_rewind_fallback_title">Откат недоступен</string>
-    <string name="chat_history_rewind_fallback_description">HAPI не изменил эту сессию, поскольку её нативная граница Codex неоднозначна.\nСоздать новую сессию до этого места? Текущая сессия не будет изменена.</string>
+    <string name="chat_history_rewind_fallback_description">HapiX не изменил эту сессию, поскольку её нативная граница Codex неоднозначна.\nСоздать новую сессию до этого места? Текущая сессия не будет изменена.</string>
     <string name="chat_history_rewind_fallback_fork">Форк здесь</string>
     <string name="chat_history_rewind_fallback_pending">Создание форка…</string>
 
@@ -802,7 +805,7 @@
     <string name="pairing_error_token_rejected">Хаб отклонил этот токен доступа. Токены меняются при ротации CLI_API_TOKEN на хабе — возьмите свежий QR-код или токен и попробуйте снова.</string>
     <string name="pairing_error_hub_gone">Этот хаб больше не сопряжён. Сопрягите его заново ниже.</string>
     <string name="pairing_error_unreachable">Не удалось связаться с %1$s. Проверьте адрес, сеть и то, что хаб запущен.</string>
-    <string name="pairing_error_not_a_hub">%1$s ответил, но это не похоже на хаб HAPI. Перепроверьте URL (это должен быть адрес самого хаба, а не веб-приложения).</string>
+    <string name="pairing_error_not_a_hub">%1$s ответил, но это не похоже на хаб HapiX. Перепроверьте URL (это должен быть адрес самого хаба, а не веб-приложения).</string>
     <string name="pairing_error_protocol_update_app">Этот хаб использует протокол v%1$d, а приложение поддерживает v%2$d. Обновите приложение и попробуйте снова.</string>
     <string name="pairing_error_protocol_update_hub">Этот хаб использует протокол v%1$d, а приложение поддерживает v%2$d. Обновите хаб и попробуйте снова.</string>
     <string name="pairing_error_auth_failed">Сопряжение не удалось (HTTP %1$d). Попробуйте снова через мгновение.</string>
@@ -826,7 +829,7 @@
     <string name="new_session_error_directory_outside_workspace_roots">Каталог должен находиться внутри одного из корней рабочего пространства этой машины.</string>
     <string name="directory_browser_error">Не удалось просмотреть каталоги</string>
     <string name="new_session_error_agent_availability">Не удалось проверить установленных агентов</string>
-    <string name="new_session_error_runner_upgrade_required">Обновите и перезапустите раннер HAPI этой машины перед созданием сессий.</string>
+    <string name="new_session_error_runner_upgrade_required">Обновите и перезапустите раннер HapiX этой машины перед созданием сессий.</string>
     <string name="new_session_error_no_available_agents">На этой машине не установлено ни одного поддерживаемого агента.</string>
     <string name="new_session_error_selected_agent_unavailable">Выбранный агент недоступен на этой машине.</string>
     <string name="chat_back_to_latest">К последним ↓</string>
@@ -849,7 +852,7 @@
     <string name="chat_share_turn_minutes_ago">%1$dm назад</string>
     <string name="chat_share_turn_hours_ago">%1$d ч назад</string>
     <string name="chat_share_turn_days_ago">%1$d д назад</string>
-    <string name="chat_share_turn_footer">Generated by HAPI</string>
+    <string name="chat_share_turn_footer">Generated by HapiX</string>
     <string name="chat_copy_full_content">Копировать всё содержимое</string>
     <string name="chat_showing_parts">Показано %1$d из %2$d частей</string>
     <string name="chat_load_more_content">Загрузить больше</string>
@@ -1022,7 +1025,7 @@
     <string name="runner_skew_restart_failed">Не удалось перезапустить раннер</string>
 
     <!-- Passkeys: sign-in errors + Settings → Passkeys -->
-    <string name="passkey_error_no_credential">На этом устройстве нет ключа доступа HAPI.</string>
+    <string name="passkey_error_no_credential">На этом устройстве нет ключа доступа HapiX.</string>
     <string name="passkey_error_unavailable">Ключи доступа недоступны на этом устройстве. Убедитесь, что настроен менеджер паролей, например Google Password Manager.</string>
     <string name="passkey_error_rp_mismatch">Хаб запросил ключ доступа для %1$s, а приложение использует только %2$s. Обновите хаб и попробуйте снова.</string>
     <string name="passkey_error_revoked">Этот ключ доступа перестал работать, так как токен доступа хаба изменился. Выполните сопряжение с новым токеном и добавьте новый ключ.</string>
@@ -1089,7 +1092,7 @@
     <string name="chat_cursor_migration_title">Обновление сессии Cursor</string>
     <string name="chat_cursor_migration_body">Переключение этого устаревшего чата на более безопасный протокол ACP. Для сессий с длинной историей это занимает 15–20 секунд; ваш диалог возобновится автоматически, а любой черновой текст сохранится.</string>
     <string name="chat_cursor_migration_ambiguous_title">Обновление сессии Cursor требует проверки вручную</string>
-    <string name="chat_cursor_migration_ambiguous_body">Этот чат существует на диске в нескольких папках рабочего пространства, либо размер на диске не совпадает с синхронизированной историей, поэтому HAPI отказался переносить его автоматически. Проверьте логи хаба на предмет списка кандидатов (поиск по «[migrator] ambiguous legacy store» или «[migrator] size sanity check refused»), удалите устаревшие папки в ~/.cursor/chats/ и откройте сессию заново.</string>
+    <string name="chat_cursor_migration_ambiguous_body">Этот чат существует на диске в нескольких папках рабочего пространства, либо размер на диске не совпадает с синхронизированной историей, поэтому HapiX отказался переносить его автоматически. Проверьте логи хаба на предмет списка кандидатов (поиск по «[migrator] ambiguous legacy store» или «[migrator] size sanity check refused»), удалите устаревшие папки в ~/.cursor/chats/ и откройте сессию заново.</string>
 
     <!-- Interactive remote terminal (#2187) -->
     <string name="chat_open_terminal">Терминал</string>
@@ -1158,12 +1161,56 @@
     <string name="update_later">Напомнить позже</string>
     <string name="update_install">Продолжить установку</string>
     <string name="update_settings">Открыть настройки</string>
+    <string name="update_install_permission">Установка обновлений</string>
+    <string name="update_allowed">Разрешено</string>
+    <string name="update_not_allowed">Не разрешено</string>
+    <string name="update_permission_list">Открыть список источников</string>
+    <string name="update_verifying">Проверка пакета…</string>
+    <string name="update_install_blocked">Установщик не открылся. Проверьте разрешение на установку для HapiX в настройках устройства. Пакет сохранён.</string>
     <string name="update_current">У вас последняя доступная версия (%1$s).</string>
     <string name="update_disabled">Для этого хаба или аккаунта обновления недоступны.</string>
     <string name="update_failed">Не удалось проверить обновления. Проверьте подключение.</string>
-    <string name="update_invalid">Не удалось загрузить, проверить или открыть пакет. Повторите проверку.</string>
-    <string name="update_permission">Пакет проверен. Разрешите установку из HapiX в настройках, вернитесь и продолжите.</string>
-    <string name="update_verified">Пакет проверен. Подтвердите обновление в системном окне.</string>
+    <string name="update_invalid">Не удалось загрузить или проверить пакет. Проверьте подключение и повторите попытку.</string>
+    <string name="update_permission">В настройках разрешите установку из HapiX и вернитесь. Если экран не открылся, выберите HapiX в списке ниже или найдите «Установка неизвестных приложений» в настройках. Каждую установку нужно подтвердить.</string>
+    <string name="update_verified">Загрузка завершена. Нажмите «Продолжить установку» для проверки и открытия установщика. После отмены можно повторить попытку.</string>
     <string name="update_progress">Загрузка и проверка %1$d%%</string>
     <string name="update_checking">Проверяем обновления…</string>
+    <string name="preview_offline">Автономный просмотр · без скриптов и внешних ресурсов</string>
+    <string name="preview_unavailable">Предпросмотр недоступен. Сохраните файл.</string>
+    <string name="preview_external">Открыть в другом приложении</string>
+    <string name="preview_save_hint">Чтобы сохранить копию, нажмите кнопку загрузки вверху.</string>
+    <string name="terminal_expand">Ещё клавиши</string>
+    <string name="terminal_collapse">Свернуть</string>
+    <string name="terminal_review">Отправить несколько строк или управляющие символы?</string>
+    <string name="terminal_review_body">Команды могут выполниться сразу. Проверьте текст.</string>
+    <string name="desk_title">Обзор</string>
+    <string name="desk_devices">Устройства</string>
+    <string name="desk_overview">Сводка</string>
+    <string name="desk_online">Устройств в сети</string>
+    <string name="desk_attention">Требуют внимания</string>
+    <string name="desk_running">В работе</string>
+    <string name="desk_review">Ожидает ответа</string>
+    <string name="desk_error">Ошибка модели</string>
+    <string name="desk_empty">Пока пусто</string>
+    <string name="desk_articles">Здесь появятся статьи из отдельных тем анализа.</string>
+    <string name="desk_failed">Не удалось обновить. Проверьте соединение и доступ.</string>
+    <string name="desk_unavailable">На этом сервере To Do недоступен.</string>
+    <string name="desk_more">Загрузить ещё</string>
+    <string name="desk_session">Открыть тему</string>
+    <string name="desk_tasks">To Do</string>
+    <string name="desk_finished">Завершено</string>
+    <string name="desk_pending">Не выполнено</string>
+    <string name="knowledge_title">Сохранить в Xiaomaque</string>
+    <string name="knowledge_info">Codex на сервере использует вашу квоту для создания заметок из обезличенного диалога. Тема останется открытой.</string>
+    <string name="knowledge_unavailable">Нет доступных для записи баз знаний. Проверьте подключение и права.</string>
+    <string name="knowledge_book">Выберите базу знаний</string>
+    <string name="knowledge_project">Название проекта</string>
+    <string name="knowledge_check">Проверить назначение</string>
+    <string name="knowledge_submit">Подтвердить и сохранить</string>
+    <string name="knowledge_error">Не удалось проверить состояние. Обновите данные.</string>
+    <string name="knowledge_done">Сохранено</string>
+    <string name="knowledge_failed">Ошибка сохранения</string>
+    <string name="knowledge_waiting">В очереди</string>
+    <string name="knowledge_offline">Ожидание устройства</string>
+    <string name="knowledge_writing">Сохранение заметок</string>
 </resources>

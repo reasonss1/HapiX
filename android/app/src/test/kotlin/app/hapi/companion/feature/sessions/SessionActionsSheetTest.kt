@@ -1,7 +1,13 @@
 package app.hapi.companion.feature.sessions
 
 import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
@@ -15,6 +21,7 @@ import app.hapi.companion.ui.theme.HapiTheme
 import app.hapi.protocol.wire.SessionSummary
 import app.hapi.protocol.wire.SessionSummaryMetadata
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +61,39 @@ class SessionActionsSheetTest {
         flavor = "claude",
         unread = unread,
     )
+
+    @Test fun pinUsesTheMenuColumnAndLeavesTheProjectLineAvailable() {
+        val pinned = androidx.compose.runtime.mutableStateOf<Boolean?>(false)
+        val item = row(active = true)
+        compose.setContent {
+            HapiTheme {
+                SessionRow(item.copy(
+                    summary = item.summary.copy(pinned = pinned.value != null, globalPinned = pinned.value == true,
+                        pendingRequestsCount = 3, pendingRequestKinds = listOf("input")),
+                    meta = "project/sample",
+                ), onOpen = { calls += "open" }, onLongPress = { calls += "menu" })
+            }
+        }
+        val pin = compose.onNodeWithTag("session-pin-s1", useUnmergedTree = true)
+        val menu = compose.onNodeWithTag("session-menu-s1")
+        pin.assertIsDisplayed().assertContentDescriptionEquals(label(R.string.sessions_action_pin_project))
+        val pinBounds = pin.getUnclippedBoundsInRoot()
+        val menuBounds = menu.getUnclippedBoundsInRoot()
+        assertTrue(pinBounds.bottom <= menuBounds.top)
+        // The rotated icon has a different bounding box. Compare projected centers.
+        assertEquals(menu.fetchSemanticsNode().boundsInRoot.center.x, pin.fetchSemanticsNode().boundsInRoot.center.x, 0.5f)
+        val project = compose.onNodeWithText("project/sample", useUnmergedTree = true)
+        val width = project.assertIsDisplayed().getUnclippedBoundsInRoot().let { it.right - it.left }
+        compose.onNodeWithText("3 · " + label(R.string.sessions_badge_needs_input), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(label(R.string.sessions_action_pin_project)).assertDoesNotExist()
+        compose.runOnIdle { pinned.value = true }
+        pin.assertContentDescriptionEquals(label(R.string.sessions_action_pin_global))
+        menu.performClick()
+        compose.runOnIdle { pinned.value = null }
+        pin.assertDoesNotExist()
+        assertEquals(width, project.getUnclippedBoundsInRoot().let { it.right - it.left })
+        compose.runOnIdle { assertEquals(listOf("menu"), calls) }
+    }
 
     private fun mount(row: SessionRowUi) {
         compose.setContent {
@@ -137,17 +177,23 @@ class SessionActionsSheetTest {
     }
 
     @Test
-    fun `both swipe directions leave the row alone and the dots open actions only`() {
+    fun `left swipe asks first and cancellation preserves a pinned row and the menu`() {
         val sample = row(active = true)
         val pinned = sample.copy(summary = sample.summary.copy(globalPinned = true))
         compose.setContent {
             HapiTheme {
-                SessionRow(pinned, { calls += "open" }, { calls += "menu" })
+                SessionRow(pinned, { calls += "open" }, { calls += "menu" }, { calls += "archive:$it" })
             }
         }
-        compose.onNodeWithText(label(R.string.sessions_action_pin_global)).assertExists()
+        compose.onNodeWithTag("session-pin-s1", useUnmergedTree = true).assertIsDisplayed()
+            .assertContentDescriptionEquals(label(R.string.sessions_action_pin_global))
+        compose.onNodeWithText(label(R.string.sessions_action_pin_global)).assertDoesNotExist()
         compose.onNodeWithTag("session-row-s1").performTouchInput { swipeLeft() }
+        compose.onNodeWithText(context.getString(R.string.sessions_archive_message, pinned.title)).assertIsDisplayed()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithText(label(R.string.sessions_cancel)).performClick()
         compose.onNodeWithTag("session-row-s1").performTouchInput { swipeRight() }
+        compose.onNodeWithTag("session-confirm-archive").assertDoesNotExist()
         compose.waitForIdle()
         assertEquals(emptyList(), calls)
         compose.onNodeWithTag("session-menu-s1").performClick()
@@ -157,6 +203,64 @@ class SessionActionsSheetTest {
         compose.onNodeWithTag("session-row-s1").performTouchInput { longClick() }
         compose.waitForIdle()
         assertEquals(listOf("menu", "open", "menu"), calls)
+    }
+
+    @Test fun leftSwipeWaitsForReleaseAndConfirmationAndIgnoresOtherGestures() {
+        val sample = row(active = true)
+        compose.setContent {
+            HapiTheme {
+                SessionRow(sample, { calls += "open" }, { calls += "menu" }, { calls += "archive:$it" })
+            }
+        }
+        val topic = compose.onNodeWithTag("session-row-s1")
+        val confirm = compose.onNodeWithTag("session-confirm-archive")
+        topic.performTouchInput { swipe(center, center - Offset(width * 0.08f, 0f)) }
+        confirm.assertDoesNotExist()
+        topic.performTouchInput { swipe(center, center - Offset(width * 0.3f, width * 0.23f)) }
+        confirm.assertDoesNotExist()
+        topic.performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.38f, 0f))
+            moveBy(Offset(width * 0.35f, 0f))
+            up()
+        }
+        confirm.assertDoesNotExist()
+        topic.performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.4f, 0f))
+            cancel()
+        }
+        confirm.assertDoesNotExist()
+        topic.performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.4f, 0f))
+        }
+        confirm.assertDoesNotExist()
+        topic.performTouchInput { up() }
+        confirm.assertIsDisplayed()
+        compose.runOnIdle { assertEquals(emptyList(), calls) }
+        confirm.performClick()
+        confirm.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("archive:s1"), calls) }
+    }
+
+    @Test fun archivedRowsStayPutAndLosingEligibilityClosesAnOpenConfirmation() {
+        val item = mutableStateOf(row(active = false, lifecycleState = "archived"))
+        compose.setContent {
+            HapiTheme {
+                SessionRow(item.value, { calls += "open" }, { calls += "menu" }, { calls += "archive:$it" })
+            }
+        }
+        val topic = compose.onNodeWithTag("session-row-s1")
+        val confirm = compose.onNodeWithTag("session-confirm-archive")
+        topic.performTouchInput { swipeLeft() }
+        confirm.assertDoesNotExist()
+        compose.runOnIdle { item.value = row(active = false, lifecycleState = "running") }
+        topic.performTouchInput { swipeLeft() }
+        confirm.assertIsDisplayed()
+        compose.runOnIdle { item.value = row(active = false, lifecycleState = "archived") }
+        confirm.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList(), calls) }
     }
 
     @Test

@@ -2,6 +2,9 @@ package app.hapi.companion.feature.agentterminal
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -316,52 +319,53 @@ private fun AgentTerminalInput(
             // gate drops, and the ViewModel resets the line there.
             resetWhenDisabled = false,
         )
-        AGENT_QUICK_KEY_ROWS.forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                row.forEach { key ->
-                    val sticky = key.modifier
-                    val active = (sticky == MODIFIER_CTRL && ctrlActive) ||
-                        (sticky == MODIFIER_ALT && altActive)
-                    if (sticky != null) {
-                        ModifierKeyButton(
-                            label = key.label,
-                            enabled = enabled,
-                            active = active,
-                            onToggle = {
-                                // Web toggleModifier: enabling one clears the other.
-                                if (sticky == MODIFIER_CTRL) {
-                                    ctrlActive = !ctrlActive
-                                    altActive = false
-                                } else {
-                                    altActive = !altActive
-                                    ctrlActive = false
-                                }
-                            },
-                            description = key.description,
-                            // weight lives here: the button itself is not in RowScope.
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        SequenceKeyButton(
-                            label = key.label,
-                            enabled = enabled,
-                            onSend = { dispatch(key.sequence.orEmpty()) },
-                            onLongPress = key.longPress?.second?.let { alternate -> { dispatch(alternate) } },
-                            description = if (key.longPress != null) {
-                                stringResource(
-                                    R.string.agent_terminal_long_press_format,
-                                    key.description,
-                                    key.longPress.first,
-                                )
+        val common = listOf("Esc", "Tab", "Ctrl", "←", "↑", "↓", "→", "Enter", "Ctrl+C", "Alt", "⌫")
+        val keys = remember { AGENT_QUICK_KEY_ROWS.flatten().sortedBy { key ->
+            common.indexOf(key.label).takeIf { it >= 0 } ?: Int.MAX_VALUE
+        } }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            keys.forEach { key ->
+                val sticky = key.modifier
+                val active = (sticky == MODIFIER_CTRL && ctrlActive) ||
+                    (sticky == MODIFIER_ALT && altActive)
+                if (sticky != null) {
+                    ModifierKeyButton(
+                        label = key.label,
+                        enabled = enabled,
+                        active = active,
+                        onToggle = {
+                            // Web toggleModifier: enabling one clears the other.
+                            if (sticky == MODIFIER_CTRL) {
+                                ctrlActive = !ctrlActive
+                                altActive = false
                             } else {
-                                key.description
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                                altActive = !altActive
+                                ctrlActive = false
+                            }
+                        },
+                        description = key.description,
+                        modifier = Modifier.widthIn(min = 48.dp),
+                    )
+                } else {
+                    SequenceKeyButton(
+                        label = key.label,
+                        enabled = enabled,
+                        onSend = { dispatch(key.sequence.orEmpty()) },
+                        onLongPress = key.longPress?.second?.let { alternate -> { dispatch(alternate) } },
+                        description = if (key.longPress != null) {
+                            stringResource(
+                                R.string.agent_terminal_long_press_format,
+                                key.description,
+                                key.longPress.first,
+                            )
+                        } else {
+                            key.description
+                        },
+                        modifier = Modifier.widthIn(min = 48.dp),
+                    )
                 }
             }
         }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.PageBackButton
 import app.hapi.companion.ui.components.BoundedSvgDecoder
 import app.hapi.companion.ui.components.DiffView
 import app.hapi.companion.ui.components.ZoomableImage
@@ -68,7 +68,7 @@ import kotlinx.coroutines.delay
  * zoomable viewer on tap, the web `ImagePreview` wiring). Top bar shows the
  * file name with the middle-ellipsized path, a copy-path action, and — once
  * the read carries content — a download action that re-fetches the bytes and
- * saves them via the SAF `CreateDocument` picker (image mimes keep theirs;
+ * saves them via the SAF `CreateDocument` picker (image and document mimes keep theirs;
  * everything else is octet-stream).
  *
  * Chat citations may carry a line number; per-line highlighting inside the
@@ -111,9 +111,7 @@ fun FileViewerScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.files_back))
-                    }
+                    PageBackButton(onBack, R.string.files_back)
                 },
                 title = {
                     Column {
@@ -169,6 +167,11 @@ fun FileViewerScreen(
         ) {
             PathRow(path = state.path)
             ModeToggleRow(state, viewModel)
+            val page = state.content as? FileContentUiState.Text
+            if (state.mode == ViewerMode.FILE && page != null && documentMime(state.path) == HTML && state.markdownPreview) {
+                HtmlPreview(page.text)
+                return@Column
+            }
 
             Column(
                 modifier = Modifier
@@ -233,8 +236,8 @@ private fun PathRow(path: String) {
 @Composable
 private fun ModeToggleRow(state: FileViewerUiState, viewModel: FileViewerViewModel) {
     val hasDiff = state.diff is DiffUiState.Ready
-    val isMarkdownFile = (state.content as? FileContentUiState.Text)?.isMarkdown == true
-    if (!hasDiff && !isMarkdownFile && state.focusLine == null) return
+    val canPreview = (state.content as? FileContentUiState.Text)?.let { it.isMarkdown || documentMime(state.path) == HTML } == true
+    if (!hasDiff && !canPreview && state.focusLine == null) return
 
     Row(
         modifier = Modifier
@@ -252,7 +255,7 @@ private fun ModeToggleRow(state: FileViewerUiState, viewModel: FileViewerViewMod
             ModeChip(stringResource(R.string.files_viewer_unstaged), !state.staged) { viewModel.setStaged(false) }
             ModeChip(stringResource(R.string.files_viewer_staged), state.staged) { viewModel.setStaged(true) }
         }
-        if (isMarkdownFile && state.mode == ViewerMode.FILE) {
+        if (canPreview && state.mode == ViewerMode.FILE) {
             if (hasDiff) Text("·", color = MaterialTheme.hapi.hint)
             ModeChip(stringResource(R.string.files_viewer_source), !state.markdownPreview) { viewModel.setMarkdownPreview(false) }
             ModeChip(stringResource(R.string.files_viewer_preview), state.markdownPreview) { viewModel.setMarkdownPreview(true) }
@@ -307,6 +310,7 @@ private fun FileContent(state: FileViewerUiState) {
         is FileContentUiState.Failed -> HintBlock(content.message)
         FileContentUiState.Empty -> HintBlock(stringResource(R.string.files_viewer_empty))
         FileContentUiState.Binary -> HintBlock(stringResource(R.string.files_viewer_binary))
+        is FileContentUiState.Document -> DocumentActions(content, state.fileName)
         is FileContentUiState.Image -> ImageContent(content, state.fileName)
         is FileContentUiState.Text ->
             if (content.isMarkdown && state.markdownPreview) {

@@ -48,6 +48,22 @@ class PreviewFeedTest {
         assertFalse(release.accepts(installed.copy(signers = emptySet()), candidate.copy(signers = emptySet())))
     }
 
+    @Test fun cacheOnlyReturnsMatchingBytesAndNeverTrustsTheFilename() {
+        val file = java.io.File(folder.root, digest + ".apk")
+        assertEquals(null, release.cachedPackage(folder.root))
+        file.writeText(bytes)
+        assertEquals(file, release.cachedPackage(folder.root))
+        assertEquals(null, release.copy(sha256 = "f".repeat(64)).cachedPackage(folder.root))
+        assertTrue(file.exists())
+        for (bad in listOf("X" + bytes.drop(1), bytes.drop(1), bytes + "!")) {
+            file.writeText(bad)
+            assertEquals(null, release.cachedPackage(folder.root))
+            assertFalse(file.exists())
+        }
+        assertFailsWith<IllegalArgumentException> { release.copy(sha256 = "../outside").cachedPackage(folder.root) }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun suppressRepeatedChecksAndHonorLaterForOneDay() {
         val hour = 3600000L
         val now = 100 * hour

@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.hapi.companion.R
+import app.hapi.companion.ui.components.SettingsIcon
 import app.hapi.companion.feature.sessions.HomeConnectionStatus
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -72,7 +72,7 @@ internal fun HomeTopBar(
     connectionStatus: HomeConnectionStatus? = null,
     searchExpanded: Boolean,
     searchQuery: String,
-    onOpenSearch: () -> Unit,
+    grouped: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
     onOpenFilters: () -> Unit,
@@ -106,7 +106,7 @@ internal fun HomeTopBar(
                     // shifts the list (iOS 26 navigation-subtitle parity).
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            stringResource(R.string.sessions_section_sessions),
+                            stringResource(if (grouped) R.string.home_projects else R.string.sessions_section_sessions),
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -133,17 +133,17 @@ internal fun HomeTopBar(
                 if (!searching) {
                     // Match the two action widths so a truncated title stays centered.
                     Box(Modifier.width(96.dp)) {
-                        HubMenu(activeHubUrl, pairedHubs, onSwitchHub, onPairAnotherHub, onOpenSettings, onSignOut)
+                        androidx.compose.foundation.Image(
+                            painterResource(R.drawable.ic_hapix), contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp).size(32.dp),
+                        )
                     }
                 }
             },
             actions = {
                 if (!searching) {
-                    IconButton(onClick = onOpenSearch, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Search, stringResource(R.string.sessions_search_open))
-                    }
                     val filterState = stringResource(
-                        if (hasActiveFilters) R.string.sessions_filters_active else R.string.sessions_filter_all,
+                        if (hasActiveFilters) R.string.sessions_filters_active else R.string.sessions_view_status_active,
                     )
                     IconButton(
                         onClick = onOpenFilters,
@@ -153,6 +153,7 @@ internal fun HomeTopBar(
                             Icon(painterResource(R.drawable.ic_filter_list), stringResource(R.string.sessions_filters))
                         }
                     }
+                    HubMenu(activeHubUrl, pairedHubs, onSwitchHub, onPairAnotherHub, onOpenSettings, onSignOut)
                 }
             },
         )
@@ -252,7 +253,7 @@ private fun HubMenu(
             if (onOpenSettings != null) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.home_settings)) },
-                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    leadingIcon = { SettingsIcon() },
                     onClick = { menuOpen = false; onOpenSettings() },
                 )
             }
