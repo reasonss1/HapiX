@@ -2,7 +2,12 @@ package app.hapi.companion.feature.sessions
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.hapi.companion.R
@@ -115,13 +120,43 @@ class SessionActionsSheetTest {
     }
 
     @Test
-    fun `archive routes to its own callback and leaves closing to the caller`() {
+    fun `archive needs a second tap and cancellation does nothing`() {
         mount(row(active = true))
         compose.onNodeWithText(label(R.string.sessions_action_archive)).performClick()
+        compose.onNodeWithText(context.getString(R.string.sessions_archive_message, "Fixture sweep")).assertExists()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithText(label(R.string.sessions_cancel)).performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithText(label(R.string.sessions_action_archive)).performClick()
+        compose.onNodeWithTag("session-confirm-archive").performClick()
         compose.waitForIdle()
         assertEquals(listOf("archive:s1"), calls)
         // The screen closes the sheet after wiring its action (B-M3ce pattern).
         assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun `both swipe directions leave the row alone and the dots open actions only`() {
+        val sample = row(active = true)
+        val pinned = sample.copy(summary = sample.summary.copy(globalPinned = true))
+        compose.setContent {
+            HapiTheme {
+                SessionRow(pinned, { calls += "open" }, { calls += "menu" })
+            }
+        }
+        compose.onNodeWithText(label(R.string.sessions_action_pin_global)).assertExists()
+        compose.onNodeWithTag("session-row-s1").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("session-row-s1").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(emptyList(), calls)
+        compose.onNodeWithTag("session-menu-s1").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("menu"), calls)
+        compose.onNodeWithTag("session-row-s1").performClick()
+        compose.onNodeWithTag("session-row-s1").performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(listOf("menu", "open", "menu"), calls)
     }
 
     @Test

@@ -60,6 +60,7 @@ import app.hapi.protocol.wire.TranscriptionProviderInfo
 fun SettingsGeneralScreen(
     viewModel: SettingsViewModel,
     dictation: DictationSettingsViewModel,
+    onCheckUpdates: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val theme by viewModel.themeSettings.collectAsState()
@@ -99,6 +100,7 @@ fun SettingsGeneralScreen(
         dictationState = dictationState,
         onSetDictationProvider = dictation::setProvider,
         onSetDictationLanguage = dictation::setLanguage,
+        onCheckUpdates = onCheckUpdates,
         onBack = onBack,
     )
 }
@@ -131,6 +133,7 @@ internal fun SettingsGeneralContent(
     dictationState: DictationSettingsUiState = DictationSettingsUiState(),
     onSetDictationProvider: (String) -> Unit = {},
     onSetDictationLanguage: (String?) -> Unit = {},
+    onCheckUpdates: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     var showFollowUpDialog by rememberSaveable { mutableStateOf(false) }
@@ -293,6 +296,10 @@ internal fun SettingsGeneralContent(
                     label = stringResource(R.string.settings_app_version),
                     value = BuildConfig.VERSION_NAME,
                 )
+                if (onCheckUpdates != null) {
+                    SettingsDivider()
+                    SettingsRow(label = stringResource(R.string.update_check), onClick = onCheckUpdates)
+                }
                 SettingsDivider()
                 SettingsRow(
                     label = stringResource(R.string.settings_protocol_version),

@@ -2,10 +2,17 @@ package app.hapi.companion.feature.sessions
 
 import app.hapi.protocol.wire.SessionSummaryMetadata
 
+private val articleDirectory = Regex("""(.*/\.hapix-articles)/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/?""")
+
+/** Each scratch topic uses its own directory. Group them together only in the UI. */
+internal fun articleGroup(path: String?): String? =
+    path?.replace('\\', '/')?.let { articleDirectory.matchEntire(it)?.groupValues?.get(1) }
+
 /** Git uses forward slashes for Windows worktrees; keep POSIX filenames literal. */
 internal fun projectFolderPath(meta: SessionSummaryMetadata?): String? {
     val path = meta?.worktree?.basePath?.takeIf { it.isNotBlank() }
         ?: meta?.path?.takeIf { it.isNotBlank() } ?: return null
+    if (meta?.worktree == null) articleGroup(path)?.let { return it }
     val windows = (path.length >= 3 && path[0].isLetter() && path[1] == ':' && path[2] in "/\\") || path.startsWith("\\\\")
     return if (windows) path.replace('\\', '/') else path
 }

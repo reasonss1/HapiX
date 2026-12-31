@@ -22,6 +22,10 @@ import app.hapi.data.store.LastSeenStore
 import app.hapi.data.store.MachineListStore
 import app.hapi.data.store.SessionListStore
 import app.hapi.protocol.wire.Machine
+import app.hapi.protocol.wire.MachineMetadata
+import app.hapi.protocol.wire.MachineListDirectoryResponse
+import app.hapi.protocol.wire.SpawnSessionRequest
+import app.hapi.protocol.wire.SendMessageRequest
 import app.hapi.protocol.wire.ReopenSessionResponse
 import app.hapi.protocol.wire.SessionSummary
 import app.hapi.protocol.wire.SessionSummaryMetadata
@@ -35,6 +39,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 private class PickerSessions : SessionListStore {
     override val sessions = MutableStateFlow(listOf(
@@ -77,18 +82,62 @@ class SharePickerTest {
     private val sessions = SessionListViewModel(PickerSessions(), PickerMachines(), LastSeenStore(scope), scope)
     private var batch by mutableStateOf(PendingShare("batch", 1, "shared caption", emptyList()))
 
+    @get:Rule val tmp = TemporaryFolder()
+    private val analysis by lazy {
+        val inbox = ShareInbox(tmp.newFolder(), object : ShareFileReader {
+            override fun details(uri: String, mimeTypeHint: String?) = error("unexpected file")
+            override fun open(uri: String) = error("unexpected file")
+        }, scope)
+        val api = object : ArticleGateway {
+            override suspend fun machines() = listOf(Machine(
+                "runner", "test", 0, 0, 0, true, 0,
+                MachineMetadata("host", "linux", "1", homeDir = "/home/test"), 0, null, 0,
+            ))
+            override suspend fun sessions() = emptyList<SessionSummary>()
+            override suspend fun hasCodex(id: String) = true
+            override suspend fun browse(id: String, path: String, hidden: Boolean) = MachineListDirectoryResponse(true)
+            override suspend fun validDirectory(id: String, path: String, existingProject: Boolean) = true
+            override suspend fun spawn(id: String, request: SpawnSessionRequest) = error("unexpected spawn")
+            override suspend fun session(id: String) = error("unexpected session")
+            override suspend fun received(id: String, localId: String) = error("unexpected retry")
+            override suspend fun send(id: String, request: SendMessageRequest) = error("unexpected send")
+        }
+        ShareAnalysis("https://first.example", api, inbox, scope, "error", { true })
+    }
+
     private fun mount() {
         compose.setContent {
             HapiTheme {
                 ShareScreen(batch, "https://first.example", listOf("https://first.example", "https://second.example"),
                     sessions, controller, onSwitchHub = { switched = it }, onRetryFile = {},
-                    onRemoveFile = { id -> batch = batch.copy(files = batch.files.filterNot { it.id == id }) }, onCancel = {})
+                    onRemoveFile = { id -> batch = batch.copy(files = batch.files.filterNot { it.id == id }) }, onCancel = {},
+                    analysis = analysis)
             }
         }
-        compose.waitUntil(45_000) { sessions.uiState.value.rows.size == 2 }
+        if (!batch.canAsk) compose.waitUntil(45_000) { sessions.uiState.value.rows.size == 2 }
     }
 
     @After fun cleanup() { scope.cancel() }
+
+    private fun existing() {
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("share-existing"))
+        compose.onNodeWithTag("share-existing").performClick()
+        compose.waitUntil(45_000) { sessions.uiState.value.rows.size == 2 }
+    }
+
+    @Test fun textStartsOnOneNewTopicWithoutSearchingOldConversations() {
+        mount()
+        compose.waitUntil(45_000) { analysis.state.value.candidates.isNotEmpty() }
+        compose.onNodeWithTag("share-search").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.article_summary_hint)).assertIsDisplayed()
+        compose.onNodeWithTag("article-start").assertIsEnabled()
+        compose.onNodeWithTag("article-change").performClick()
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("article-machine-runner"))
+        compose.onNodeWithTag("article-machine-runner").performClick()
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("article-project"))
+        compose.onNodeWithTag("article-project").assertIsEnabled()
+        assertEquals(null, controller.state.value.resolvedSessionId)
+    }
 
     private fun selectSession(id: String) {
         val tag = "share-session-$id"
@@ -98,6 +147,7 @@ class SharePickerTest {
 
     @Test fun onlyTheLastQuestionIsCarriedIntoTheChosenSession() {
         mount()
+        existing()
         compose.onNodeWithText(context.getString(R.string.share_question_hint)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.share_verify)).performClick()
         compose.onNodeWithText(context.getString(R.string.share_verify_prompt)).assertIsDisplayed()
@@ -113,6 +163,7 @@ class SharePickerTest {
 
     @Test fun tappingTheSameQuestionTwiceKeepsTheOriginalShare() {
         mount()
+        existing()
         repeat(2) { compose.onNodeWithText(context.getString(R.string.share_verify)).performClick() }
         compose.onNodeWithText(context.getString(R.string.share_question_hint)).assertIsDisplayed()
         selectSession("active")
@@ -122,6 +173,7 @@ class SharePickerTest {
 
     @Test fun stoppedTargetNeedsExplicitConfirmationAndUsesTheReturnedId() {
         mount()
+        existing()
         compose.onNodeWithText(context.getString(R.string.share_verify)).performClick()
         selectSession("stopped")
         compose.waitUntil(45_000) { controller.state.value.confirmSessionId != null }
@@ -140,7 +192,8 @@ class SharePickerTest {
         compose.onNodeWithText(context.getString(R.string.share_verify)).assertDoesNotExist()
         compose.onNodeWithTag("share-session-active").assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.share_remove)).performClick()
-        compose.onNodeWithTag("share-session-active").assertIsEnabled().performClick()
+        existing()
+        selectSession("active")
         compose.waitUntil(45_000) { controller.state.value.resolvedSessionId != null }
         assertEquals("active", controller.state.value.resolvedSessionId)
         assertEquals(0, reopens)
@@ -151,6 +204,8 @@ class SharePickerTest {
         compose.onNodeWithTag("share-hub").performClick()
         compose.onNodeWithText("second.example").performClick()
         compose.runOnIdle { assertEquals("https://second.example", switched) }
+        existing()
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("share-search"))
         compose.onNodeWithTag("share-search").performTextInput("Stopped")
         compose.waitUntil(45_000) { sessions.uiState.value.rows.size == 1 }
         compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("share-session-stopped"))

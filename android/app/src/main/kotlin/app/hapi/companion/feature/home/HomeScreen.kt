@@ -35,7 +35,7 @@ fun HomeScreen(
     onPairAnotherHub: () -> Unit,
     onSignOut: () -> Unit,
     onOpenSession: (sessionId: String) -> Unit,
-    /** "+" FAB on the session list → new-session form (B-M3d). */
+    /** Bottom bar shortcut for the new-session form. */
     onNewSession: (() -> Unit)? = null,
     /** Hub menu → settings scaffold (B-M4e). */
     onOpenSettings: (() -> Unit)? = null,

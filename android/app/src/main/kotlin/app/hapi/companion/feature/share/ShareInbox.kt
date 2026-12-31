@@ -52,6 +52,17 @@ data class SharedFile(
 @Serializable
 data class ShareTarget(val hubUrl: String, val sessionId: String, val question: String? = null)
 
+/** Present after spawn and before delivery. A retry always uses the same topic. */
+@Serializable
+data class AnalysisTicket(
+    val hubUrl: String,
+    val sessionId: String,
+    val machineId: String,
+    val label: String,
+    val directory: String,
+    val prompt: String,
+)
+
 @Serializable
 data class PendingShare(
     val id: String,
@@ -59,6 +70,7 @@ data class PendingShare(
     val text: String,
     val files: List<SharedFile>,
     val target: ShareTarget? = null,
+    val analysis: AnalysisTicket? = null,
 ) {
     val canImport: Boolean get() = (text.isNotBlank() || files.isNotEmpty()) &&
         files.all { it.status == SharedFileStatus.Ready }
@@ -176,10 +188,20 @@ class ShareInbox(
         }
     }
 
+    /** Journal before the first message. A replaced share cannot authorize a send. */
+    suspend fun recordAnalysis(batch: PendingShare, ticket: AnalysisTicket) = withContext(ioDispatcher) {
+        mutex.withLock {
+            check(batches.value.singleOrNull() == batch && batch.canAsk && batch.target == null)
+            check(batch.analysis == null || batch.analysis == ticket)
+            updateLocked(batch.copy(analysis = ticket))
+        }
+    }
+
     suspend fun setTarget(batchId: String, target: ShareTarget) = withContext(ioDispatcher) {
         mutex.withLock {
             val batch = batches.value.find { it.id == batchId } ?: return@withLock
             check(batch.canImport)
+            batch.analysis?.let { check(target == ShareTarget(it.hubUrl, it.sessionId)) }
             updateLocked(batch.copy(target = target))
         }
     }

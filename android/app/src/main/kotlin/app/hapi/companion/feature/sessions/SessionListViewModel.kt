@@ -149,7 +149,7 @@ data class SessionListUiState(
      * the uncustomized order so the toolbar dot never flashes before prefs load.
      */
     val order: SessionListOrder = SessionListOrder.Default,
-    val grouped: Boolean = true,
+    val grouped: Boolean = false,
     /**
      * Local epoch-days that carry any session activity — the picker's
      * activity hint, derived before any list filtering (web
@@ -174,7 +174,7 @@ data class SessionListUiState(
         get() = activeMachineFilter != null || dateRange != null || statusFilter != SessionListStatus.All || unreadOnly
 
     /** Filters or a non-default order: the toolbar button carries a dot (web). */
-    val isCustomized: Boolean get() = hasActiveFilters || !order.isDefault || !grouped
+    val isCustomized: Boolean get() = hasActiveFilters || !order.isDefault
     val isSearching: Boolean get() = searchQuery.isNotBlank()
 }
 
@@ -633,7 +633,7 @@ class SessionListViewModel(
         selectedSessionId.value = sessionId
     }
 
-    /** Swipe action: mark the observed head of one session as read (iOS `markRead`). */
+    /** Menu action: mark the observed head of one session as read (iOS `markRead`). */
     fun markRead(sessionId: String) {
         val summary = sessionStore.sessions.value.firstOrNull { it.id == sessionId } ?: return
         scope.launch {

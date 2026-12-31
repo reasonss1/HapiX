@@ -31,7 +31,7 @@ interface SessionListOrderStore {
 
 /** Not persisted: tests, previews and surfaces that keep a fixed order (share picker passes the base order). */
 class InMemorySessionListOrderStore(initial: SessionListOrder = SessionListOrder.Default) : SessionListOrderStore {
-    override val grouped = MutableStateFlow(true)
+    override val grouped = MutableStateFlow(false)
     override suspend fun setGrouped(enabled: Boolean) { grouped.value = enabled }
     private val state = MutableStateFlow(initial)
     override val order: Flow<SessionListOrder> = state
@@ -48,10 +48,10 @@ class SessionListOrderPrefs(private val dataStore: DataStore<Preferences>) : Ses
 
     override val grouped = dataStore.data
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
-        .map { it[GROUPED_KEY] ?: true }.distinctUntilChanged()
+        .map { it[GROUPED_KEY] ?: false }.distinctUntilChanged()
 
     override suspend fun setGrouped(enabled: Boolean) {
-        dataStore.edit { if (enabled) it.remove(GROUPED_KEY) else it[GROUPED_KEY] = false }
+        dataStore.edit { if (enabled) it[GROUPED_KEY] = true else it.remove(GROUPED_KEY) }
     }
 
     override val order: Flow<SessionListOrder> = dataStore.data

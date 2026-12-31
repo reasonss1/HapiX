@@ -62,6 +62,7 @@ import app.hapi.companion.feature.files.MarkdownPreviewPrefs
 import app.hapi.companion.feature.files.PendingDownloadPrefs
 import app.hapi.companion.feature.files.ViewerMode
 import app.hapi.companion.feature.home.HomeScreen
+import app.hapi.companion.feature.updates.PreviewUpdateHost
 import app.hapi.companion.feature.newsession.ApiNewSessionGateway
 import app.hapi.companion.feature.newsession.NewSessionPrefs
 import app.hapi.companion.feature.newsession.NewSessionScreen
@@ -85,7 +86,10 @@ import app.hapi.companion.feature.sessions.InMemorySessionListOrderStore
 import app.hapi.companion.feature.sessions.SessionExportSupport
 import app.hapi.companion.feature.sessions.SessionListOrderStore
 import app.hapi.companion.feature.sessions.SessionListViewModel
+import app.hapi.companion.feature.share.HubArticleGateway
+import app.hapi.companion.feature.share.ShareAnalysis
 import app.hapi.companion.feature.share.ShareScreen
+import app.hapi.companion.ui.theme.NeutralChatSurfaces
 import app.hapi.companion.feature.share.ShareSessionGateway
 import app.hapi.companion.feature.share.ShareTarget
 import app.hapi.companion.feature.share.ShareTargetController
@@ -409,7 +413,7 @@ fun HapiNavigation() {
             val batch = shares.find { it.id == entry.arguments?.getString("requestId") } ?: return@composable
             val hubGraph = activeHubGraph?.takeIf { it.hubUrl == registryState.activeHubUrl } ?: return@composable
             val holder = viewModel<ShareViewModelHolder>(factory = viewModelFactory { ShareViewModelHolder() })
-            val models = holder.forHub(hubGraph)
+            val models = holder.forHub(hubGraph, graph, stringResource(R.string.directory_browser_error))
             val selection by models.target.state.collectAsState()
             LaunchedEffect(selection.resolvedSessionId, batch.id, hubGraph) {
                 val sessionId = selection.resolvedSessionId ?: return@LaunchedEffect
@@ -423,17 +427,19 @@ fun HapiNavigation() {
                     graph.shareIntakeFailed.value = true
                 }
             }
-            ShareScreen(
-                batch = batch, hubUrl = hubGraph.hubUrl, pairedHubs = registryState.hubs,
-                sessions = models.sessions, target = models.target,
-                onSwitchHub = { hub -> navigationScope.launch { graph.hubRegistry.setActiveHub(hub) } },
-                onRetryFile = { id -> navigationScope.launch { graph.runShareAction { graph.shareInbox.retry(batch.id, id) } } },
-                onRemoveFile = { id -> navigationScope.launch { graph.runShareAction { graph.shareInbox.removeFile(batch.id, id) } } },
-                onCancel = { navigationScope.launch { graph.runShareAction {
-                    graph.shareInbox.discard(batch.id)
-                    navController.popBackStack()
-                } } },
-            )
+            NeutralChatSurfaces {
+                ShareScreen(
+                    batch = batch, hubUrl = hubGraph.hubUrl, pairedHubs = registryState.hubs,
+                    sessions = models.sessions, target = models.target, analysis = models.analysis,
+                    onSwitchHub = { hub -> navigationScope.launch { graph.hubRegistry.setActiveHub(hub) } },
+                    onRetryFile = { id -> navigationScope.launch { graph.runShareAction { graph.shareInbox.retry(batch.id, id) } } },
+                    onRemoveFile = { id -> navigationScope.launch { graph.runShareAction { graph.shareInbox.removeFile(batch.id, id) } } },
+                    onCancel = { navigationScope.launch { graph.runShareAction {
+                        graph.shareInbox.discard(batch.id)
+                        navController.popBackStack()
+                    } } },
+                )
+            }
         }
         composable(Routes.HOME) {
             val activeHubUrl = registryState.activeHubUrl ?: return@composable
@@ -443,25 +449,30 @@ fun HapiNavigation() {
                 key = "sessions",
                 factory = viewModelFactory { SessionListViewModelHolder() },
             )
-            HomeScreen(
-                viewModel = holder.forHub(hubGraph, graph.sessionListOrderPrefs),
-                activeHubUrl = activeHubUrl,
-                pairedHubs = registryState.hubs,
-                onSwitchHub = { hub -> scope.launch { graph.hubRegistry.setActiveHub(hub) } },
-                onPairAnotherHub = { navController.navigate(Routes.PAIRING) },
-                onSignOut = { scope.launch { graph.signOut(activeHubUrl) } },
-                onOpenSession = { sessionId -> navController.navigate(Routes.chat(sessionId)) },
-                onNewSession = { navController.navigate(Routes.newSession()) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                connectionChrome = hubGraph.connectionChrome,
-                runnerSkewChrome = hubGraph.runnerSkewChrome,
-                sessionExport = remember(hubGraph, graph) {
-                    SessionExportSupport(
-                        fetcher = ApiSessionExportFetcher(hubGraph.session.api),
-                        formatStore = graph.sessionExportFormatStore,
-                    )
-                },
-            )
+            NeutralChatSurfaces {
+                if (pendingShare == null && pendingBind == null && activeHubUrl == hubGraph.hubUrl) {
+                    PreviewUpdateHost(hubGraph, automatic = true)
+                }
+                HomeScreen(
+                    viewModel = holder.forHub(hubGraph, graph.sessionListOrderPrefs),
+                    activeHubUrl = activeHubUrl,
+                    pairedHubs = registryState.hubs,
+                    onSwitchHub = { hub -> scope.launch { graph.hubRegistry.setActiveHub(hub) } },
+                    onPairAnotherHub = { navController.navigate(Routes.PAIRING) },
+                    onSignOut = { scope.launch { graph.signOut(activeHubUrl) } },
+                    onOpenSession = { sessionId -> navController.navigate(Routes.chat(sessionId)) },
+                    onNewSession = { navController.navigate(Routes.newSession()) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    connectionChrome = hubGraph.connectionChrome,
+                    runnerSkewChrome = hubGraph.runnerSkewChrome,
+                    sessionExport = remember(hubGraph, graph) {
+                        SessionExportSupport(
+                            fetcher = ApiSessionExportFetcher(hubGraph.session.api),
+                            formatStore = graph.sessionExportFormatStore,
+                        )
+                    },
+                )
+            }
         }
 
         composable(Routes.SETTINGS) {
@@ -483,11 +494,14 @@ fun HapiNavigation() {
                 key = "settingsGeneral:${hubGraph.hubUrl}",
                 factory = viewModelFactory { SettingsViewModelHolder(graph, hubGraph) },
             )
-            SettingsGeneralScreen(
-                viewModel = holder.viewModel,
-                dictation = holder.dictation,
-                onBack = { navController.popBackStack() },
-            )
+            PreviewUpdateHost(hubGraph, automatic = false) { onCheckUpdates ->
+                SettingsGeneralScreen(
+                    viewModel = holder.viewModel,
+                    dictation = holder.dictation,
+                    onCheckUpdates = onCheckUpdates,
+                    onBack = { navController.popBackStack() },
+                )
+            }
         }
 
         composable(Routes.SETTINGS_MACHINES) {
@@ -581,6 +595,11 @@ fun HapiNavigation() {
                 val batch = assignedShare ?: return@LaunchedEffect
                 if (shares.size > 1) return@LaunchedEffect
                 try {
+                    if (batch.analysis != null) {
+                        // Delivery already succeeded. Never append it to the composer again.
+                        graph.shareInbox.discard(batch.id)
+                        return@LaunchedEffect
+                    }
                     holder.viewModel.importShare(batch, complete = { failure ->
                         if (failure == null) graph.shareInbox.discard(batch.id)
                         else graph.shareInbox.importFailed(batch.id, failure.fileId, failure.status)
@@ -1010,14 +1029,18 @@ private suspend fun AppGraph.runShareAction(action: suspend () -> Unit) {
     }
 }
 
-private data class ShareModels(val sessions: SessionListViewModel, val target: ShareTargetController)
+private data class ShareModels(
+    val sessions: SessionListViewModel,
+    val target: ShareTargetController,
+    val analysis: ShareAnalysis,
+)
 
 private class ShareViewModelHolder : ViewModel() {
     private var graph: HubGraph? = null
     private var scope: CoroutineScope? = null
     private var models: ShareModels? = null
 
-    fun forHub(hub: HubGraph): ShareModels {
+    fun forHub(hub: HubGraph, app: AppGraph, directoryError: String): ShareModels {
         models?.takeIf { graph === hub }?.let { return it }
         models?.sessions?.stop()
         scope?.cancel()
@@ -1042,6 +1065,8 @@ private class ShareViewModelHolder : ViewModel() {
                 orderStore = InMemorySessionListOrderStore(SessionListOrder.Base),
             ),
             ShareTargetController(gateway, nextScope),
+            ShareAnalysis(hub.hubUrl, HubArticleGateway(hub.session.api), app.shareInbox, nextScope, directoryError,
+                currentHub = { app.activeHubGraph.value === hub && app.hubRegistry.activeHubUrl == hub.hubUrl }),
         ).also { models = it }
     }
 

@@ -20,9 +20,12 @@ namespace. Settings → Usage shows session totals and CLI account quotas report
 by online runners. See the [native app guide](../docs/guide/native-apps.md) for platform
 differences, pairing and features currently available through the web.
 
-- **Session actions:** pin/archive plus Rename, Delete and explicit Reopen
-  from the list/chat actions. Delete requires an inactive session. The list's
-  long-press sheet follows the web `SessionActionMenu`: a live session offers
+- **Topics and projects:** the bottom bar switches between a flat topic
+  list and collapsible folders and includes a new-topic shortcut. The choice
+  persists. Pinned rows display their pin scope. Horizontal swipes have no
+  session actions. Tap **…** or long press to open the action sheet.
+  Archiving requires a second confirmation naming the topic. Delete requires
+  an inactive session. The sheet follows the web `SessionActionMenu`: a live session offers
   Archive, a disconnected one Reopen and Delete (never Delete while live). It
   also has **Copy reference**, the same `@session` prose the composer inserts,
   copied to the clipboard with a snackbar confirmation. When the hub advertises
@@ -37,14 +40,20 @@ differences, pairing and features currently available through the web.
   metadata and the slash-command RPC. Type `$` in a chat draft to browse the
   current session's skills, type part of a name to filter, and tap a skill to
   insert `$name` without sending the message.
-- **Incoming shares:** Android Share → HapiX accepts single/multiple files,
-  captions, text and links. Choose a session on the current or another paired
-  hub; stopped sessions require explicit restore before upload. Content is
-  added to the existing composer for manual sending. For a link or text
-  without attachments, optionally choose **Check the facts** or **Try this
-  technology** before selecting the session. Tap the same option to clear it.
-  The question and original text appear together in the editable draft.
-  The picker does not fetch the article or send a message.
+- **Incoming shares:** a link or text opens a new-topic preview. Choose
+  **Check the facts**, **Try this technology** or leave both off for a summary.
+  The phone checks online Codex runners on the current hub, ranking Linux hosts
+  by working sessions and recent CPU usage. It shows the proposed destination
+  before sending anything. **Device and project** lets you choose a different
+  runner and an existing folder. Automatic selection uses a new
+  `~/.hapix-articles/<share-id>` folder within permitted roots. Project view
+  groups these folders under Articles. Only **Start analysis** creates a
+  read-only Codex topic and sends the original text with the question.
+  An interrupted send can be checked and retried in the same topic using
+  the same message ID. The client does not fetch article bodies or save notes.
+  **Add to an existing draft** preserves the previous manual-send flow.
+  Shares with files use that flow directly. Stopped sessions require explicit
+  restore before upload.
   Private, no-backup staging survives pairing and process recreation until handoff, with a
   24-hour pending-content lifetime. Once imported, attachments follow the
   ordinary composer lifecycle (they are not persisted as attachment drafts).
@@ -253,7 +262,8 @@ for wire details and [relay deployment](../relay/README.md) for maintainer setup
 ### HapiX preview APK
 
 From `android/`, run `./gradlew -PhapixPreview=true :app:assemblePreview`.
-The output is `app/build/outputs/apk/preview/app-preview.apk`. The preview
+The output is `app/build/outputs/apk/preview/app-preview.apk`. Increase the
+preview version code for each new distributed build. The preview
 uses the separate app ID `run.hapi.companion.hapix.preview` and the local
 Android debug key. Debugging is disabled. Build it without
 `app/google-services.json`. Use a test Hub and scan its QR code in the app.
@@ -262,6 +272,44 @@ Fresh runners use fresh debug keys. Android requires matching signatures for
 in-place upgrades. To preserve preview app data, use builds from the same
 signing environment. A different signer requires a separate install or
 removing the previous preview and its local data.
+
+### Private preview updates
+
+The preview checks the active Hub when Home resumes. A successful check
+suppresses additional automatic checks for six hours. Remind me later
+defers automatic checks for 24 hours. Settings → General → About → Check for
+updates always works on demand. No background push service is required.
+Only preview builds declare Android's package-install permission. The system
+still controls approval. Earlier builds require one manual upgrade.
+
+The Hub serves the manifest at `GET /api/android-updates/preview` and its
+current package at `GET /api/android-updates/preview/<sha256>`. Both use
+the existing bearer authentication and require the owner namespace
+(`default`). An unconfigured Hub returns 404. These routes are read-only.
+No data goes to GitHub. Only accept the preview APK built with the original
+signing key.
+
+For an authorized distribution, use a private `android-updates/` subdirectory
+of the Hub data directory. Keep it outside the repository. Verify the APK
+with Android build tools before staging. Name it `<sha256>.apk` using the
+lowercase 64-digit hex hash. Write the manifest to a temporary file and
+atomically rename it to `preview.json` after the package is in place.
+The exact required fields are listed below.
+
+| Field | Value |
+| --- | --- |
+| packageName | `run.hapi.companion.hapix.preview` |
+| versionName | APK version with the `-preview` suffix |
+| versionCode | Positive integer increasing for every build |
+| bytes | APK file size in bytes, up to 64 MiB |
+| sha256 | APK digest as used in the file name |
+| notes | Plain text, up to 1200 UTF-16 code units |
+
+Withdrawing the manifest stops subsequent downloads. Clients reject
+downgrades. To replace a broken build, sign a corrected one with a higher
+version code. An APK download starts only after consent. The client verifies
+the size, digest, package, version, signing certificates and debug flag
+before requesting installation. Redirects are disabled.
 
 ### Upstream APK/AAB build reference
 
