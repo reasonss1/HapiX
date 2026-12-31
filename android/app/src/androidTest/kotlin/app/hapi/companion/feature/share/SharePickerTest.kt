@@ -6,10 +6,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import app.hapi.companion.R
@@ -88,21 +90,54 @@ class SharePickerTest {
 
     @After fun cleanup() { scope.cancel() }
 
+    private fun selectSession(id: String) {
+        val tag = "share-session-$id"
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performClick()
+    }
+
+    @Test fun onlyTheLastQuestionIsCarriedIntoTheChosenSession() {
+        mount()
+        compose.onNodeWithText(context.getString(R.string.share_question_hint)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.share_verify)).performClick()
+        compose.onNodeWithText(context.getString(R.string.share_verify_prompt)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.share_apply)).performClick()
+        compose.onNodeWithText(context.getString(R.string.share_verify_prompt)).assertDoesNotExist()
+        val prompt = context.getString(R.string.share_apply_prompt)
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        assertEquals(null, controller.state.value.resolvedSessionId)
+        selectSession("active")
+        compose.waitUntil(45_000) { controller.state.value.resolvedSessionId != null }
+        assertEquals(prompt, controller.state.value.resolvedQuestion)
+    }
+
+    @Test fun tappingTheSameQuestionTwiceKeepsTheOriginalShare() {
+        mount()
+        repeat(2) { compose.onNodeWithText(context.getString(R.string.share_verify)).performClick() }
+        compose.onNodeWithText(context.getString(R.string.share_question_hint)).assertIsDisplayed()
+        selectSession("active")
+        compose.waitUntil(45_000) { controller.state.value.resolvedSessionId != null }
+        assertEquals(null, controller.state.value.resolvedQuestion)
+    }
+
     @Test fun stoppedTargetNeedsExplicitConfirmationAndUsesTheReturnedId() {
         mount()
-        compose.onNodeWithTag("share-session-stopped").performClick()
+        compose.onNodeWithText(context.getString(R.string.share_verify)).performClick()
+        selectSession("stopped")
         compose.waitUntil(45_000) { controller.state.value.confirmSessionId != null }
         compose.onNodeWithText(context.getString(R.string.share_restore_message)).assertIsDisplayed()
         assertEquals(0, reopens)
         compose.onNodeWithText(context.getString(R.string.share_restore_confirm)).performClick()
         compose.waitUntil(45_000) { controller.state.value.resolvedSessionId != null }
         assertEquals("replacement", controller.state.value.resolvedSessionId)
+        assertEquals(context.getString(R.string.share_verify_prompt), controller.state.value.resolvedQuestion)
         assertEquals(1, reopens)
     }
 
     @Test fun failedFileBlocksSelectionUntilTheUserRemovesIt() {
         batch = batch.copy(files = listOf(SharedFile("file", "content://source", "bad.pdf", status = SharedFileStatus.Unreadable)))
         mount()
+        compose.onNodeWithText(context.getString(R.string.share_verify)).assertDoesNotExist()
         compose.onNodeWithTag("share-session-active").assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.share_remove)).performClick()
         compose.onNodeWithTag("share-session-active").assertIsEnabled().performClick()
@@ -118,6 +153,7 @@ class SharePickerTest {
         compose.runOnIdle { assertEquals("https://second.example", switched) }
         compose.onNodeWithTag("share-search").performTextInput("Stopped")
         compose.waitUntil(45_000) { sessions.uiState.value.rows.size == 1 }
+        compose.onNodeWithTag("share-picker").performScrollToNode(hasTestTag("share-session-stopped"))
         compose.onNodeWithTag("share-session-stopped").assertIsDisplayed()
         assertEquals("stopped", sessions.uiState.value.rows.single().id)
     }

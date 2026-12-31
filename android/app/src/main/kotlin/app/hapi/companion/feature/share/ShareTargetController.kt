@@ -18,6 +18,7 @@ data class ShareTargetState(
     val busy: Boolean = false,
     val confirmSessionId: String? = null,
     val resolvedSessionId: String? = null,
+    val resolvedQuestion: String? = null,
     val failedSessionId: String? = null,
     val error: String? = null,
 )
@@ -28,7 +29,7 @@ class ShareTargetController(private val gateway: ShareSessionGateway, private va
     private val mutableState = MutableStateFlow(ShareTargetState())
     val state = mutableState.asStateFlow()
 
-    fun select(sessionId: String, confirmReopen: Boolean = false) {
+    fun select(sessionId: String, confirmReopen: Boolean = false, question: String? = null) {
         if (state.value.resolvedSessionId != null) return
         if (!pending.compareAndSet(false, true)) return
         mutableState.value = ShareTargetState(busy = true)
@@ -38,7 +39,10 @@ class ShareTargetController(private val gateway: ShareSessionGateway, private va
                 mutableState.value = if (!active && !confirmReopen) {
                     ShareTargetState(confirmSessionId = sessionId)
                 } else {
-                    ShareTargetState(resolvedSessionId = if (active) sessionId else gateway.reopen(sessionId))
+                    ShareTargetState(
+                        resolvedSessionId = if (active) sessionId else gateway.reopen(sessionId),
+                        resolvedQuestion = question,
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -101,7 +101,7 @@ android {
         targetSdk = 36
         versionCode = gitCommitCount ?: 1
         // Tracks the hapi CLI/hub release train.
-        versionName = providers.gradleProperty("hapiVersionName").orElse("0.37.27").get()
+        versionName = providers.gradleProperty("hapiVersionName").orElse("0.37.28").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -127,6 +127,20 @@ android {
             )
             // null when no upload key is configured → unsigned release.
             signingConfig = signingConfigs.findByName("release")
+        }
+        // Opt in so regular builds keep their existing variants and application IDs.
+        if (providers.gradleProperty("hapixPreview").orNull == "true") {
+            check(!officialBuild && !googleServicesFile.exists()) {
+                "Preview builds use a separate application ID without Firebase or official signing."
+            }
+            create("preview") {
+                applicationIdSuffix = ".hapix.preview"
+                versionNameSuffix = "-preview"
+                isDebuggable = false
+                isMinifyEnabled = false
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += "release"
+            }
         }
         create("profile") {
             initWith(getByName("release"))

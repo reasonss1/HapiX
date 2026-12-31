@@ -50,7 +50,7 @@ data class SharedFile(
 )
 
 @Serializable
-data class ShareTarget(val hubUrl: String, val sessionId: String)
+data class ShareTarget(val hubUrl: String, val sessionId: String, val question: String? = null)
 
 @Serializable
 data class PendingShare(
@@ -62,6 +62,15 @@ data class PendingShare(
 ) {
     val canImport: Boolean get() = (text.isNotBlank() || files.isNotEmpty()) &&
         files.all { it.status == SharedFileStatus.Ready }
+
+    val canAsk: Boolean get() = text.isNotBlank() && files.isEmpty()
+
+    // Keep the original intact. Clearing or changing the target also drops its question.
+    val draftText: String
+        get() {
+            val question = target?.question
+            return if (canAsk && !question.isNullOrBlank()) "$question\n\n$text" else text
+        }
 }
 
 /**

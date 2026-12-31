@@ -8,6 +8,7 @@ import app.hapi.companion.feature.chat.composer.RecentSkills
 import app.hapi.companion.feature.chat.composer.ChatDrafts
 import app.hapi.companion.feature.chat.composer.PendingSchedule
 import app.hapi.companion.feature.share.PendingShare
+import app.hapi.companion.feature.share.ShareTarget
 import app.hapi.companion.feature.share.SharedFile
 import app.hapi.companion.feature.share.SharedFileStatus
 import app.hapi.companion.feature.sessions.CursorReopenGateReason
@@ -983,6 +984,25 @@ class ChatViewModelInteractionTest {
         assertEquals("unsent draft", vm.composer.value.text)
         assertEquals("unsent draft", harness.drafts.map[IX_SESSION])
         vm.stop()
+    }
+
+    @Test fun `a shared question and article enter the editable draft once without sending`() = runTest {
+        val harness = InteractionHarness(this)
+        val vm = harness.viewModel
+        harness.drafts.map[IX_SESSION] = "Unsent draft"
+        vm.start()
+        val article = PendingShare("question-1", 1_000, "https://example.test/a", emptyList(),
+            ShareTarget("https://hub.example", IX_SESSION, "Check the facts"))
+        repeat(2) { vm.importShare(article) { error("text has no files") } }
+        testScheduler.runCurrent()
+        val expected = "Unsent draft\nCheck the facts\n\nhttps://example.test/a"
+        assertEquals(expected, vm.composer.first { !it.isImportingShare }.text)
+        assertEquals(expected, harness.drafts.map[IX_SESSION])
+        vm.setComposerText("$expected\nFocus on the headline.")
+        testScheduler.runCurrent()
+        assertTrue(harness.api.sendCalls.value.isEmpty())
+        vm.sendMessage()
+        assertEquals("$expected\nFocus on the headline.", harness.api.sendCalls.first { it.isNotEmpty() }.single().second.text)
     }
 
     @Test fun `share waits for draft restore and handoff before allowing an explicit send`() = runTest {

@@ -1820,8 +1820,9 @@ class ChatViewModel(
             draftReady.await()
             draftJob?.cancelAndJoin()
             if (share.text.isNotBlank() && share.id !in importedShareTexts) {
-                val appended = drafts?.appendSharedText(sessionId, share.id, composerDraft.value.text, share.text)
-                    ?: appendSharedText(composerDraft.value.text, share.text)
+                val text = share.draftText
+                val appended = drafts?.appendSharedText(sessionId, share.id, composerDraft.value.text, text)
+                    ?: appendSharedText(composerDraft.value.text, text)
                 replaceComposerTextRaw(appended)
                 importedShareTexts += share.id
             }

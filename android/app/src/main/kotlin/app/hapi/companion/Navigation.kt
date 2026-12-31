@@ -415,7 +415,7 @@ fun HapiNavigation() {
                 val sessionId = selection.resolvedSessionId ?: return@LaunchedEffect
                 if (graph.hubRegistry.activeHubUrl != hubGraph.hubUrl || graph.activeHubGraph.value !== hubGraph) return@LaunchedEffect
                 try {
-                    graph.shareInbox.setTarget(batch.id, ShareTarget(hubGraph.hubUrl, sessionId))
+                    graph.shareInbox.setTarget(batch.id, ShareTarget(hubGraph.hubUrl, sessionId, selection.resolvedQuestion))
                     models.target.consumed()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -573,7 +573,9 @@ fun HapiNavigation() {
                     if (composedChat.value?.viewModel === holder.viewModel) composedChat.value = null
                 }
             }
-            val assignedShare = pendingShare?.takeIf { it.target == ShareTarget(hubGraph.hubUrl, sessionId) }
+            val assignedShare = pendingShare?.takeIf { share ->
+                share.target?.let { it.hubUrl == hubGraph.hubUrl && it.sessionId == sessionId } == true
+            }
             val preparer = remember(appContext) { AttachmentPreparer(appContext) }
             LaunchedEffect(holder, assignedShare?.id, shares.size) {
                 val batch = assignedShare ?: return@LaunchedEffect

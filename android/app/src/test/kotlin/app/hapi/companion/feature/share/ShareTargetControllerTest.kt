@@ -29,6 +29,20 @@ private class TestShareGateway : ShareSessionGateway {
 }
 
 class ShareTargetControllerTest {
+    @Test fun `the resolved question belongs to one selection and is cleared after handoff`() = runTest {
+        val controller = ShareTargetController(TestShareGateway(), backgroundScope)
+        controller.select("first", question = "Check this")
+        controller.select("second", question = "Try this")
+        testScheduler.runCurrent()
+        assertEquals("first", controller.state.value.resolvedSessionId)
+        assertEquals("Check this", controller.state.value.resolvedQuestion)
+        controller.consumed()
+        controller.select("second")
+        testScheduler.runCurrent()
+        assertEquals("second", controller.state.value.resolvedSessionId)
+        assertNull(controller.state.value.resolvedQuestion)
+    }
+
     @Test fun `active targets resolve without resuming or sending`() = runTest {
         val gateway = TestShareGateway()
         val controller = ShareTargetController(gateway, backgroundScope)

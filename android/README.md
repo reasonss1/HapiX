@@ -37,11 +37,15 @@ differences, pairing and features currently available through the web.
   metadata and the slash-command RPC. Type `$` in a chat draft to browse the
   current session's skills, type part of a name to filter, and tap a skill to
   insert `$name` without sending the message.
-- **Incoming shares:** Android Share → HAPI accepts single/multiple files,
+- **Incoming shares:** Android Share → HapiX accepts single/multiple files,
   captions, text and links. Choose a session on the current or another paired
   hub; stopped sessions require explicit restore before upload. Content is
-  added to the existing composer for manual sending. Private, no-backup
-  staging survives pairing and process recreation until handoff, with a
+  added to the existing composer for manual sending. For a link or text
+  without attachments, optionally choose **Check the facts** or **Try this
+  technology** before selecting the session. Tap the same option to clear it.
+  The question and original text appear together in the editable draft.
+  The picker does not fetch the article or send a message.
+  Private, no-backup staging survives pairing and process recreation until handoff, with a
   24-hour pending-content lifetime. Once imported, attachments follow the
   ordinary composer lifecycle (they are not persisted as attachment drafts).
 - **Dictation:** provider discovery on chat entry picks the first
@@ -245,6 +249,19 @@ tapping opens the session against the active hub.
 
 See [native companion contract](../docs/api/native-companion-contract.md)
 for wire details and [relay deployment](../relay/README.md) for maintainer setup.
+
+### HapiX preview APK
+
+From `android/`, run `./gradlew -PhapixPreview=true :app:assemblePreview`.
+The output is `app/build/outputs/apk/preview/app-preview.apk`. The preview
+uses the separate app ID `run.hapi.companion.hapix.preview` and the local
+Android debug key. Debugging is disabled. Build it without
+`app/google-services.json`. Use a test Hub and scan its QR code in the app.
+
+Fresh runners use fresh debug keys. Android requires matching signatures for
+in-place upgrades. To preserve preview app data, use builds from the same
+signing environment. A different signer requires a separate install or
+removing the previous preview and its local data.
 
 ### Upstream APK/AAB build reference
 

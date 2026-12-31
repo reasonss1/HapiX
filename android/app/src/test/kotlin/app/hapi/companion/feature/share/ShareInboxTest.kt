@@ -33,6 +33,40 @@ private class TestShareReader : ShareFileReader {
 class ShareInboxTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun `question follows only the chosen target and survives restoration without changing the source`() = runTest {
+        val root = tmp.newFolder()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val original = "Title\nhttps://example.test/article?a=1&b=2\n" + "正文".repeat(500)
+        val inbox = ShareInbox(root, TestShareReader(), backgroundScope, dispatcher)
+        val id = inbox.receive(SharedInput(original, emptyList()))
+        val target = ShareTarget("https://a.example", "one", "Check the facts")
+        assertTrue(inbox.batches.value.single().canAsk)
+        assertEquals(original, inbox.batches.value.single().draftText)
+        inbox.setTarget(id, target)
+        val restored = ShareInbox(root, TestShareReader(), backgroundScope, dispatcher)
+        restored.load()
+        val share = restored.batches.value.single()
+        assertEquals(original, share.text)
+        assertEquals("Check the facts\n\n$original", share.draftText)
+        restored.clearTarget(id)
+        assertEquals(original, restored.batches.value.single().draftText)
+        restored.setTarget(id, ShareTarget("https://b.example", "two", "How would I use this?"))
+        assertEquals("How would I use this?\n\n$original", restored.batches.value.single().draftText)
+        restored.setTarget(id, ShareTarget("https://b.example", "two"))
+        assertEquals(original, restored.batches.value.single().draftText)
+    }
+
+    @Test fun `file captions and blank text never receive article questions`() {
+        val file = SharedFile("file", "content://file", "foo.pdf")
+        val target = ShareTarget("https://a.example", "one", "Check the facts")
+        val share = PendingShare("batch", 1L, "caption", listOf(file), target)
+        assertFalse(share.canAsk)
+        assertEquals("caption", share.draftText)
+        val blank = share.copy(text = "  ", files = emptyList())
+        assertFalse(blank.canAsk)
+        assertEquals("  ", blank.draftText)
+    }
+
     @Test fun `streams deduplicated payloads to generated paths and restores the selected target`() = runTest {
         val reader = TestShareReader()
         val dispatcher = StandardTestDispatcher(testScheduler)
