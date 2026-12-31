@@ -13,7 +13,7 @@ const customBuildUrl = hub + '/api/runner-builds/linux-x64'
 
 async function setup(t, {
     running = true, roots = ['/old'], installed = true, saved = true, version = '0.36.5', systemd = null,
-    codexEnrollment = false, sourceStatus = [],
+    codexEnrollment = false, sourceStatus = [], mockBuild = true,
 } = {}) {
     const home = await fs.mkdtemp(join(tmpdir(), 'hapi-enroll-test-'))
     t.after(() => fs.rm(home, { recursive: true, force: true }))
@@ -48,8 +48,9 @@ async function setup(t, {
             throw new Error('Unexpected request: ' + url)
         },
         process: { platform: 'linux', arch: 'x64', versions: { node: '22.0.0' }, argv: ['node', 'installer', hub, 'expired-code'],
+            report: { getReport: () => ({ header: { glibcVersionRuntime: '2.39' } }) },
             env: { HAPI_HOME: home }, cwd: () => cwd, stdin: { isTTY: false } },
-        setInterval, clearInterval, calls, state, roots, installed, isRunning: running, systemd, codexEnrollment,
+        setInterval, clearInterval, calls, state, roots, installed, isRunning: running, systemd, codexEnrollment, mockBuild,
     })
     vm.runInContext(source.slice(0, source.lastIndexOf('\nmain().catch')), sandbox)
     vm.runInContext(`
@@ -62,11 +63,15 @@ async function setup(t, {
         installedRunner = async () => installed ? '/existing/hapi' : null;
         hubHealth = async () => {
             calls.push(['health']);
-            return { appVersion: '0.36.5', capabilities: { codexEnrollment } };
+            return { appVersion: '0.36.5', capabilities: { codexEnrollment, customLinuxX64Runner: true } };
         };
         run = async (runner, args) => { calls.push(['run', runner, args]); };
         exposeRunnerCommand = async () => { calls.push(['expose']); };
-        installNpmRunner = async () => { calls.push(['install']); return '/new/hapi'; };
+        if (mockBuild) {
+            readCustomRunnerBuild = async () => ({ version: '0.36.5' });
+            matchesBuild = async () => installed;
+            installCustomRunner = async () => { calls.push(['install']); return '/new/hapi'; };
+        }
         stopManagedRunner = async () => { calls.push(['stop']); isRunning = false; };
         startAndVerify = async (runner, context, flags, custom, options) => {
             calls.push(['start', runner, flags]);
@@ -101,7 +106,7 @@ async function customBuildFixture(t, {
     releaseBytes,
     unavailable = false,
 } = {}) {
-    const fixture = await setup(t, { version: runningVersion })
+    const fixture = await setup(t, { version: runningVersion, mockBuild: false })
     const artifactBytes = Buffer.from('synthetic compiled HAPI 0.36.6')
     const manifest = { version: '0.36.6', sha256: createHash('sha256').update(artifactBytes).digest('hex'), bytes: artifactBytes.length }
     const prefix = join(fixture.home, 'runner-cli')
@@ -112,7 +117,6 @@ async function customBuildFixture(t, {
     await fs.mkdir(dirname(active), { recursive: true })
     await fs.writeFile(old, exactBuild ? artifactBytes : 'legacy runner', { mode: 0o700 })
     await fs.symlink(old, active)
-    fixture.sandbox.process.report = { getReport: () => ({ header: { glibcVersionRuntime: '2.39' } }) }
     fixture.sandbox.legacyExecutable = old
     fixture.sandbox.releaseVersion = manifest.version
     if (!additionalDirectory) {
@@ -244,6 +248,32 @@ test('an old version, different source, wrong profile or blank key cannot confir
     assert(!output.some(message => message.includes('synced') || message.includes('fixture-private-key')))
 })
 
+test('missing custom build stops fresh enrollment before pairing and leaves a running Runner alone', async t => {
+    for (const running of [false, true]) {
+        const h = await setup(t, { running, installed: running, saved: running })
+        vm.runInContext("hubHealth = async () => ({ appVersion: '0.36.5', capabilities: {} })", h.sandbox)
+        await assert.rejects(h.api.main(), /does not provide a custom Linux x64 Runner/)
+        assert.equal(h.calls.length, 0)
+        assert.equal(h.sandbox.isRunning, running)
+    }
+    assert.doesNotMatch(source, /@twsxtd\/hapi@|installNpmRunner/)
+})
+
+test('incompatible Linux hosts stop before pairing', async t => {
+    for (const platform of [{ arch: 'arm64' }, { report: undefined }]) {
+        const h = await setup(t, { running: false, installed: false, saved: false })
+        Object.assign(h.sandbox.process, platform)
+        await assert.rejects(h.api.main(), /Linux x64 with glibc/)
+        assert.equal(h.calls.length, 0)
+    }
+})
+
+test('a newer installed Runner is left intact without a downgrade', async t => {
+    const h = await setup(t, { version: '0.37.0' })
+    await assert.rejects(h.api.main(), /newer than this Hub/)
+    assert(!h.calls.some(([type]) => ['run', 'install', 'stop', 'start'].includes(type)))
+})
+
 test('first install passes the actual working directory to Runner and persists it', async t => {
     const h = await setup(t, { running: false, installed: false, saved: false, roots: [] })
     await h.api.main()
@@ -287,7 +317,7 @@ test('adds directories to an enrollment-owned supervised Runner by stopping and 
     assert.deepEqual(Array.from(install[2]), ['--workspace-root', '/old', '--workspace-root', h.cwd])
 })
 
-test('existing device adds a directory with its current executable when the Hub offers the same npm version', async t => {
+test('existing device adds a directory with its current executable when it matches the verified Hub build', async t => {
     const h = await setup(t)
     await h.api.main()
     assert.deepEqual(h.calls.filter(c => ['install', 'stop', 'start'].includes(c[0])).map(c => c[0]), ['stop', 'start'])
@@ -423,7 +453,7 @@ test('unmanaged Runner fails without installing or stopping it', async t => {
     const h = await setup(t)
     vm.runInContext('restartableExecutable = async () => null', h.sandbox)
     await assert.rejects(h.api.main(), /supervised|restarted safely/)
-    assert.ok(h.calls.every(c => c[0] === 'request'))
+    assert.deepEqual(h.calls.map(entry => Array.from(entry)), [['health'], ['request', hub + '/api/auth']])
 })
 
 test('invalid saved credentials fall back to a fresh pairing code', async t => {
@@ -475,13 +505,13 @@ test('global/manual installation works when runner-cli directory does not exist'
 
 test('setup failure after code redemption can retry with the same consumed code', async t => {
     const h = await setup(t, { running: false, installed: false, saved: false })
-    vm.runInContext(`installNpmRunner = async () => { throw new Error('download interrupted'); }`, h.sandbox)
+    vm.runInContext(`installCustomRunner = async () => { throw new Error('download interrupted'); }`, h.sandbox)
     await assert.rejects(h.api.main(), /download interrupted/)
     const credentials = JSON.parse(await fs.readFile(join(h.home, 'runner-enrollment-auth.json')))
     assert.equal(credentials.hub, hub)
     assert.equal(credentials.accessToken, 'saved-token')
     assert.equal((await fs.stat(join(h.home, 'runner-enrollment-auth.json'))).mode & 0o777, 0o600)
-    vm.runInContext(`installNpmRunner = async () => '/new/hapi';`, h.sandbox)
+    vm.runInContext(`installCustomRunner = async () => '/new/hapi';`, h.sandbox)
     await h.api.main()
     assert.equal(h.calls.filter(call => call[0] === 'request' && call[1].endsWith('/redeem')).length, 1)
 })
@@ -490,7 +520,7 @@ test('supervised Runner is never stopped by the installer', async t => {
     const h = await setup(t)
     vm.runInContext('onlineMachine = async () => ({ metadata: { supervisedRestart: true } })', h.sandbox)
     await assert.rejects(h.api.main(), /supervised/)
-    assert.ok(h.calls.every(call => call[0] === 'request'))
+    assert.deepEqual(h.calls.map(entry => Array.from(entry)), [['health'], ['request', hub + '/api/auth']])
 })
 
 test('reports missing systemd arguments even if Hub metadata still shows the requested root', async t => {

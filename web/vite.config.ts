@@ -276,6 +276,8 @@ export default defineConfig({
         rollupOptions: {
             output: {
                 manualChunks(id) {
+                    // Precache the translations separately to keep the entry under the PWA size limit.
+                    if (id.includes('/src/lib/locales/')) return 'locales'
                     return getVendorChunkName(id)
                 }
             }

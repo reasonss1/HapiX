@@ -7,7 +7,7 @@ fail() {
     exit 1
 }
 
-[[ "$(uname -s)" == Linux ]] || fail 'One-click device enrollment supports Linux only.'
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || fail 'The custom HapiX Runner requires Linux x64 with glibc.'
 [[ "$#" -ge 1 && "$#" -le 2 ]] || fail 'Supply the Hub address and optional enrollment code.'
 hub=${1%/}
 host='([[:alnum:].-]+|\[[0-9A-Fa-f:]+\])'
@@ -66,18 +66,8 @@ if ! node_available; then
     # Official GNU/Linux release tarballs and pinned SHA256 digests from
     # https://nodejs.org/dist/v24.24.0/SHASUMS256.txt.
     node_version=24.24.0
-    case "$(uname -m)" in
-        x86_64)
-            architecture=x64
-            sha256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
-            ;;
-        aarch64|arm64)
-            architecture=arm64
-            sha256=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8
-            ;;
-        *) fail 'Automatic Node.js installation supports x64 and ARM64 Linux. Install Node.js 18+ and npm for this architecture.' ;;
-    esac
-
+    architecture=x64
+    sha256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
     hapi_home=${HAPI_HOME:-$HOME/.hapi}
     if [[ "$hapi_home" == '~'* ]]; then
         hapi_home=$HOME${hapi_home:1}

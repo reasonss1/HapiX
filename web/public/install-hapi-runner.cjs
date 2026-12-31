@@ -10,7 +10,6 @@ const { pipeline } = require('node:stream/promises')
 const { setTimeout: delay } = require('node:timers/promises')
 const { promisify } = require('node:util')
 
-const npmRegistry = 'https://registry.npmjs.org'
 const lockStaleMs = 30_000
 const customBuildPath = '/api/runner-builds/linux-x64'
 const updateCapability = 'codex-agent-tool-updates'
@@ -516,23 +515,6 @@ async function hubHealth(hub) {
     return health
 }
 
-async function installNpmRunner(prefix, version, env) {
-    const runner = join(prefix, 'bin', 'hapi')
-    const installedPackage = join(prefix, 'lib', 'node_modules', '@twsxtd', 'hapi', 'package.json')
-    try {
-        await fs.access(runner)
-        const info = JSON.parse(await fs.readFile(installedPackage, 'utf8'))
-        if (info.version === version) return runner
-    } catch (error) {
-        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
-    }
-    console.log(`Installing HAPI CLI ${version}…`)
-    await run('npm', [
-        'install', '--global', '--prefix', prefix, '--registry', npmRegistry, '--no-audit', '--no-fund', `@twsxtd/hapi@${version}`
-    ], env, 8 * 60_000)
-    return runner
-}
-
 async function matchesBuild(runner, build) {
     try {
         if ((await fs.stat(runner)).size !== build.bytes) return false
@@ -624,27 +606,19 @@ async function runnerVersion(runner, advertised, env) {
     return version
 }
 
-async function prepareRunner(prefix, { hub, jwt, env }, current, advertised) {
-    const { appVersion: version, capabilities } = await hubHealth(hub)
-    const provisionCodex = capabilities?.codexEnrollment === true
+async function prepareRunner(prefix, { hub, jwt, env, health }, current, advertised) {
+    const { appVersion: version, capabilities } = health
+    const provisionCodex = capabilities.codexEnrollment === true
     const installed = current ? await runnerVersion(current, advertised, env) : null
-    const newer = installed && compareVersions(installed, version) > 0
-    if (newer) return { runner: current, version: installed, custom: false, activate: false, provisionCodex: false }
-
-    const custom = capabilities?.customLinuxX64Runner === true && process.platform === 'linux' &&
-        process.arch === 'x64' && Boolean(process.report?.getReport().header.glibcVersionRuntime)
-    if (custom) {
-        const build = await readCustomRunnerBuild(hub, jwt, version)
-        if (current && await matchesBuild(current, build)) {
-            return { runner: current, version, custom: false, activate: false, provisionCodex }
-        }
-        return { runner: await installCustomRunner(prefix, hub, jwt, build), version, custom, activate: true, provisionCodex }
+    if (installed && compareVersions(installed, version) > 0) {
+        throw new Error('The installed Runner is newer than this Hub. Update the Hub before running setup.')
     }
-    if (current && installed === version) return { runner: current, version, custom: false, activate: false, provisionCodex }
-
-    // Keep the currently installed executable intact until the candidate has connected.
-    const npmPrefix = join(prefix, 'npm-builds', version)
-    return { runner: await installNpmRunner(npmPrefix, version, env), version, custom: false, activate: true, provisionCodex }
+    const build = await readCustomRunnerBuild(hub, jwt, version)
+    if (current && await matchesBuild(current, build)) {
+        return { runner: current, version, custom: true, activate: false, provisionCodex }
+    }
+    const runner = await installCustomRunner(prefix, hub, jwt, build)
+    return { runner, version, custom: true, activate: true, provisionCodex }
 }
 
 async function runnerExecutable(pid) {
@@ -1026,13 +1000,21 @@ async function main() {
         if (running?.startedWithApiUrl && running.startedWithApiUrl !== hub) {
             throw new Error('A HapiX runner is already active for another Hub. Use a separate HAPI_HOME to add this device.')
         }
+        // Check availability before consuming a one-time enrollment code.
+        if (process.arch !== 'x64' || !process.report?.getReport().header.glibcVersionRuntime) {
+            throw new Error('The custom HapiX Runner requires Linux x64 with glibc.')
+        }
+        const health = await hubHealth(hub)
+        if (health.capabilities?.customLinuxX64Runner !== true) {
+            throw new Error('This Hub does not provide a custom Linux x64 Runner. Contact the Hub administrator.')
+        }
         const cached = await readSettings(authPath)
         const { accessToken, jwt } = await authenticate(hub, code, settings.cliApiToken, cached.hub === hub ? cached.accessToken : undefined)
         checkExistingHub(settings, hub, accessToken)
         // Redemption consumes a code. Retain credentials before installation/restart
         // so a later setup failure can be retried without redeeming the code again.
         if (settings.cliApiToken !== accessToken) await savePrivateJson(authPath, { hub, accessToken })
-        const context = { hapiHome, hub, jwt, env, settingsPath, accessToken }
+        const context = { hapiHome, hub, jwt, env, settingsPath, accessToken, health }
         const systemd = createRunnerEnrollmentSystemd({ runCommand: execute, env, platform: process.platform })
         const service = await systemd.inspect(hapiHome)
         if (service?.conflict) throw new Error('The Runner systemd unit name is already in use.')
@@ -1057,7 +1039,7 @@ async function main() {
                     console.log('Update this Runner through its existing service or start command.')
                     // An externally managed Runner can accept a source without
                     // being stopped, replaced or registered a second time.
-                    if (namespaceForToken(accessToken) === 'default' && (await hubHealth(hub)).capabilities?.codexEnrollment) {
+                    if (namespaceForToken(accessToken) === 'default' && health.capabilities.codexEnrollment) {
                         await waitForCodexSource(context)
                     }
                     return

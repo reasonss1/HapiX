@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { RunnerEnrollment as RunnerEnrollmentResponse } from '@/api/client'
+import { ApiError, type RunnerEnrollment as RunnerEnrollmentResponse } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { CheckIcon, CopyIcon, PlusIcon } from '@/components/icons'
 import { safeCopyToClipboard } from '@/lib/clipboard'
@@ -22,18 +22,20 @@ function installCommand(hubUrl: string, code?: string): string {
     return `bash -c ${shellQuote(steps)} hapi-install ${shellQuote(hubUrl)}${code ? ` ${shellQuote(code)}` : ''}`
 }
 
-function windowsInstallCommand(hubUrl: string, code: string | undefined, { locale, t }: I18nContextValue): string {
+function windowsInstallCommand(hubUrl: string, { locale, t }: I18nContextValue, enrollment?: RunnerEnrollmentResponse): string {
     const quote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
+    const deadline = enrollment ? ` -EnrollmentExpiresAt ${quote(String(enrollment.expiresAt))}` : ''
     const steps = [
         "$ErrorActionPreference = 'Stop'",
         "$ProgressPreference = 'SilentlyContinue'",
         `$hub = ${quote(hubUrl)}`,
         "$file = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid()).ToString() + '.ps1')",
         '$savedCode = $env:HAPI_ENROLLMENT_CODE',
-        'try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file',
+        `try { Write-Host ${quote(t('settings.machines.enrollment.windowsFetching'))}`,
+        `try { Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 60 -Uri "$hub/install-hapi-runner.ps1" -OutFile $file } catch { if ($_.Exception.Status -eq 'Timeout' -or $_.Exception -is [TimeoutException] -or $_.Exception -is [OperationCanceledException] -or [int]$_.Exception.Response.StatusCode -in 408,504) { throw ${quote(t('settings.machines.enrollment.windowsTimeout'))} }; throw ${quote(t('settings.machines.enrollment.windowsUnreachable'))} }`,
         `if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '${__WINDOWS_INSTALLER_SHA256__}') { throw ${quote(t('settings.machines.enrollment.windowsChecksum'))} }`,
-        `$env:HAPI_ENROLLMENT_CODE = ${code ? quote(code) : '$null'}`,
-        `& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder -Language ${quote(locale)}`,
+        `$env:HAPI_ENROLLMENT_CODE = ${enrollment ? quote(enrollment.code) : '$null'}`,
+        `& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $file -HubUrl $hub -ApproveCurrentFolder -Language ${quote(locale)}${deadline}`,
         `if ($LASTEXITCODE) { throw ${quote(t('settings.machines.enrollment.windowsFailed'))} }`,
         '} finally { $env:HAPI_ENROLLMENT_CODE = $savedCode; Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }',
     ]
@@ -51,11 +53,25 @@ function allowedHubOrigin(baseUrl: string): string | null {
     }
 }
 
-const officialWindowsZip = 'https://github.com/tiann/hapi/releases/download/v0.37.3/hapi-win32-x64.zip'
-
 type Platform = 'linux' | 'windows'
 type Command = { text: string; expiresAt?: number; scriptUrl: string }
-type Feedback = 'copied' | 'copyFailed' | 'generateFailed' | 'insecureHub' | 'expired'
+type Feedback = 'copied' | 'copyFailed' | 'generateFailed' | 'generateTimeout' | 'insecureHub' | 'expired'
+
+function EnrollmentCountdown({ expiresAt }: { expiresAt: number }) {
+    const { t } = useTranslation()
+    const [now, setNow] = useState(Date.now)
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [])
+    const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
+    const time = [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, '0')).join(':')
+    return (
+        <p role="timer" className={`text-sm font-medium tabular-nums ${seconds <= 60 ? 'text-amber-700 dark:text-amber-400' : ''}`}>
+            {t('settings.machines.enrollment.countdown', { time })}
+        </p>
+    )
+}
 
 export function RunnerEnrollment(props: {
     baseUrl: string
@@ -99,24 +115,32 @@ export function RunnerEnrollment(props: {
                 setFeedback('insecureHub')
                 return
             }
-            const build = (code?: string) => target === 'windows'
-                ? windowsInstallCommand(origin, code, i18n)
-                : installCommand(origin, code)
+            const build = (enrollment?: RunnerEnrollmentResponse) => target === 'windows'
+                ? windowsInstallCommand(origin, i18n, enrollment)
+                : installCommand(origin, enrollment?.code)
             const scriptUrl = origin + (target === 'windows' ? '/install-hapi-runner.ps1' : '/install-hapi-runner.sh')
-            const reusable = copy && feedback !== 'copied' && command?.scriptUrl === scriptUrl
+            // A displayed Windows command may already have been run via manual copy.
+            // Always issue a fresh code when the user follows the installer's retry prompt.
+            const reusable = target === 'linux' && copy && feedback !== 'copied' && command?.scriptUrl === scriptUrl
                 && (command.expiresAt === undefined || command.expiresAt > Date.now()) ? command : null
             if (!reusable) setCommand(null)
 
             const next = reusable ?? (props.createRunnerEnrollment
-                ? props.createRunnerEnrollment().then(({ code, expiresAt }) => ({ text: build(code), scriptUrl, expiresAt }))
+                ? props.createRunnerEnrollment().then(issued => ({ text: build(issued), scriptUrl, expiresAt: issued.expiresAt }))
                 : { text: build(), scriptUrl })
             const copying = copy ? safeCopyToClipboard(next instanceof Promise ? next.then(({ text }) => text) : next.text)
                 .then(() => 'copied' as const, () => 'copyFailed' as const) : null
 
-            setCommand(await next)
-            if (copying) setFeedback(await copying)
-        } catch {
-            setFeedback('generateFailed')
+            const prepared: Command = await next
+            setCommand(prepared)
+            if (copying) {
+                const result = await copying
+                if (prepared.expiresAt === undefined || prepared.expiresAt > Date.now()) setFeedback(result)
+            }
+        } catch (error) {
+            const timedOut = ((error instanceof DOMException || error instanceof Error) && error.name === 'TimeoutError')
+                || (error instanceof ApiError && [408, 504].includes(error.status))
+            setFeedback(timedOut ? 'generateTimeout' : 'generateFailed')
         } finally {
             setBusy(false)
         }
@@ -133,7 +157,7 @@ export function RunnerEnrollment(props: {
     }
 
     const copyLabel = t('settings.machines.enrollment.copy')
-    const error = feedback === 'copyFailed' || feedback === 'generateFailed' || feedback === 'insecureHub'
+    const error = feedback !== null && feedback !== 'copied'
 
     return (
         <div className="px-3 py-3">
@@ -183,9 +207,6 @@ export function RunnerEnrollment(props: {
                             </a>
                         </div>
                     ) : null}
-                    <a href={officialWindowsZip} target="_blank" rel="noopener noreferrer" className="inline-block text-[var(--app-link)] hover:underline">
-                        {t('settings.machines.enrollment.officialWindows')}
-                    </a>
                     <p className="text-xs text-[var(--app-hint)]">{t('settings.machines.enrollment.windowsNotice')}</p>
                 </div>
             ) : null}
@@ -193,10 +214,12 @@ export function RunnerEnrollment(props: {
                 <p className="text-sm text-[var(--app-hint)]">{t(platform === 'windows' ? 'settings.machines.enrollment.windows' : 'settings.machines.enrollment.instructions')}</p>
                 <p className="text-xs text-[var(--app-hint)]">{t('settings.machines.enrollment.autoUpgrade')}</p>
                 <p className="text-xs text-[var(--app-hint)]">
-                    {t(props.createRunnerEnrollment ? 'settings.machines.enrollment.oneTime' : 'settings.machines.enrollment.manual')}
+                    {t(!props.createRunnerEnrollment ? 'settings.machines.enrollment.manual'
+                        : platform === 'windows' ? 'settings.machines.enrollment.windowsCode' : 'settings.machines.enrollment.oneTime')}
                 </p>
                 {command ? (
                     <>
+                        {command.expiresAt !== undefined ? <EnrollmentCountdown key={command.expiresAt} expiresAt={command.expiresAt} /> : null}
                         <textarea
                             ref={commandField}
                             aria-label={t('settings.machines.enrollment.command')}

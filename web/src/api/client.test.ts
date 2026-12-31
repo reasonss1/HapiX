@@ -24,6 +24,19 @@ describe('ApiClient error mapping', () => {
         expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', keepalive: true })
     })
 
+    it('bounds the wait for a one-time Runner command without replaying the request', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout')
+        try {
+            fetchMock.mockResolvedValueOnce(Response.json({ code: 'fixture', expiresAt: Date.now() + 600_000 }))
+            await new ApiClient('test-token').createRunnerEnrollment('fixture')
+            expect(timeout).toHaveBeenCalledWith(15_000)
+            expect(fetchMock).toHaveBeenCalledOnce()
+            expect(fetchMock.mock.calls[0][1].signal).toBe(timeout.mock.results[0].value)
+        } finally {
+            timeout.mockRestore()
+        }
+    })
+
     it('encodes machine ids and sends structured agent update requests', async () => {
         const body = { tools: [], checkedAt: null }
         fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }))

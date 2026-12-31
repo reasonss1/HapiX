@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -156,14 +156,15 @@ describe('SettingsMachinesPage', () => {
         expect(createRunnerEnrollmentMock).toHaveBeenCalledOnce()
     })
 
-    it('offers official Windows binaries and a credential-free health link before pairing', () => {
+    it('offers the custom Hub build and a credential-free health check before Windows pairing', () => {
         baseUrlMock.mockReturnValue('https://hub.example.test/app?token=redact#secret')
         renderPage()
         fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
-        expect(screen.getByRole('link', { name: 'Check Hub connection' }).getAttribute('href')).toBe('https://hub.example.test/health')
-        const zip = screen.getByRole('link', { name: /Official Windows x64/ })
-        expect(zip.getAttribute('href')).toBe('https://github.com/tiann/hapi/releases/download/v0.37.3/hapi-win32-x64.zip')
-        expect(zip.getAttribute('rel')).toContain('noreferrer')
+        const check = screen.getByRole('link', { name: 'Check Hub connection' })
+        expect(check.getAttribute('href')).toBe('https://hub.example.test/health')
+        expect(check.getAttribute('rel')).toContain('noreferrer')
+        expect(screen.getByText(/custom HapiX build from this Hub/)).toBeTruthy()
+        expect(document.querySelector('a[href*="github.com"], a[href$=".zip"]')).toBeNull()
         expect(screen.queryByRole('textbox')).toBeNull()
         expect(createRunnerEnrollmentMock).not.toHaveBeenCalled()
         expect(copyToClipboardMock).not.toHaveBeenCalled()
@@ -215,10 +216,16 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
         fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }))
         await screen.findByText('已复制安装命令。')
+        expect(screen.getByText(/一键安装使用本中台提供的 HapiX 定制版/)).toBeTruthy()
+        expect(screen.queryByText(/官方包|GitHub 官方 Windows/)).toBeNull()
+        expect(document.querySelector('a[href*="github.com"], a[href$=".zip"]')).toBeNull()
         expect(screen.getByText(/Windows PowerShell/)).toHaveTextContent('C:\\Projects\\MyApp')
         expect(screen.getByText(/Windows PowerShell/)).toHaveTextContent('用户主目录')
         const command = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX 安装命令' })
         expect(command.value).toContain("-Language 'zh-CN'")
+        expect(command.value).toContain('-EnrollmentExpiresAt')
+        expect(command.value).toContain('下载启动脚本超时')
+        expect(screen.getByRole('timer')).toHaveTextContent('接入码剩余时间')
         expect(command.value).toContain('安装脚本校验失败')
         expect(command.value).toContain('HapiX 安装未完成')
         expect(command.value).not.toContain('HapiX setup failed')
@@ -238,6 +245,65 @@ describe('SettingsMachinesPage', () => {
         expect(copyToClipboardMock).not.toHaveBeenCalled()
     })
 
+    it('copies a fresh Windows code even if the displayed command was copied manually', async () => {
+        createRunnerEnrollmentMock.mockResolvedValueOnce({ code: 'shown-code', expiresAt: Date.now() + 600_000 })
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Install Runner' }))
+        const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX install command' })
+        expect(field.value).toContain('shown-code')
+        fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }))
+        await screen.findByText('Install command copied.')
+        expect(createRunnerEnrollmentMock).toHaveBeenCalledTimes(2)
+        const updated = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'HapiX install command' })
+        expect(updated.value).toContain('test-enrollment-code')
+        expect(updated.value).not.toContain('shown-code')
+        expect(copyToClipboardMock).toHaveBeenCalledWith(updated.value)
+    })
+
+    it('counts down, removes an expired command and resets the deadline on a new copy', async () => {
+        vi.useFakeTimers()
+        try {
+            window.localStorage.setItem('hapi-lang', 'zh-CN')
+            const expiresAt = Date.now() + 61_000
+            createRunnerEnrollmentMock.mockResolvedValueOnce({ code: 'shown-code', expiresAt })
+            renderPage()
+            fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+            const copy = screen.getByRole('button', { name: '复制安装命令' })
+            await act(async () => { fireEvent.click(copy) })
+            expect(screen.getByRole('timer')).toHaveTextContent('01:01')
+            expect(copyToClipboardMock).toHaveBeenLastCalledWith(expect.stringContaining(`-EnrollmentExpiresAt '${expiresAt}'`))
+            await act(async () => { vi.advanceTimersByTime(60_000) })
+            expect(screen.getByRole('timer')).toHaveTextContent('00:01')
+            await act(async () => { vi.advanceTimersByTime(1000) })
+            expect(screen.queryByRole('timer')).toBeNull()
+            expect(screen.queryByRole('textbox')).toBeNull()
+            expect(screen.getByRole('alert')).toHaveTextContent('接入码已过期')
+            createRunnerEnrollmentMock.mockResolvedValueOnce({ code: 'fresh-code', expiresAt: Date.now() + 600_000 })
+            await act(async () => { fireEvent.click(copy) })
+            expect(screen.getByRole('timer')).toHaveTextContent('10:00')
+            expect(screen.queryByRole('alert')).toBeNull()
+            expect(copyToClipboardMock).toHaveBeenLastCalledWith(expect.stringContaining('fresh-code'))
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it.each([new DOMException('timeout', 'TimeoutError'), new ApiError('gateway', 504)])('explains an enrollment timeout and allows retry (%s)', async error => {
+        window.localStorage.setItem('hapi-lang', 'zh-CN')
+        createRunnerEnrollmentMock.mockRejectedValueOnce(error)
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+        const copy = screen.getByRole('button', { name: '复制安装命令' })
+        fireEvent.click(copy)
+        expect(await screen.findByRole('alert')).toHaveTextContent('生成安装命令超时')
+        expect(copyToClipboardMock).not.toHaveBeenCalled()
+        expect(screen.queryByRole('textbox')).toBeNull()
+        fireEvent.click(copy)
+        await screen.findByText('已复制安装命令。')
+        expect(copyToClipboardMock).toHaveBeenCalledOnce()
+    })
+
     it('uses the secure Windows prompt when a pairing code is unavailable', async () => {
         canCreateRunnerEnrollment.mockReturnValue(false)
         renderPage()
@@ -246,6 +312,8 @@ describe('SettingsMachinesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }))
         await screen.findByText('Install command copied.')
         expect(copyToClipboardMock).toHaveBeenCalledWith(expect.stringContaining('HAPI_ENROLLMENT_CODE = $null'))
+        expect(copyToClipboardMock).not.toHaveBeenCalledWith(expect.stringContaining('-EnrollmentExpiresAt'))
+        expect(screen.queryByRole('timer')).toBeNull()
         expect(createRunnerEnrollmentMock).not.toHaveBeenCalled()
     })
 

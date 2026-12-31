@@ -28,43 +28,67 @@ try {
     }
     Assert-True ((Get-HubOrigin 'https://hub.example/') -eq 'https://hub.example') 'HTTPS normalization'
     Assert-True ((Get-HubOrigin 'http://[::1]:3006') -eq 'http://[::1]:3006') 'IPv6 loopback'
-    $x64 = @{ name = 'hapi-win32-x64.zip'; digest = 'sha256:' + ('1' * 64) }
-    $arm = @{ name = 'hapi-win32-arm64.zip'; digest = 'sha256:' + ('2' * 64) }
-    $release = @{ assets = @($x64, $arm) }
-    Assert-True ((Get-ReleaseAsset $release ARM64 22631).name -eq $arm.name) 'Prefer native ARM64'
-    Assert-True ((Get-ReleaseAsset $release AMD64 19045).name -eq $x64.name) 'Expected x64'
-    $release.assets = @($x64)
-    Assert-True ((Get-ReleaseAsset $release ARM64 22631).name -eq $x64.name) 'Windows 11 ARM emulation'
-    Assert-Rejected { Get-ReleaseAsset $release ARM64 19045 } 'No compatible'
-    Assert-Rejected { Get-ReleaseAsset $release x86 22000 } 'Unsupported'
-    $x64.digest = ''
-    Assert-Rejected { Get-ReleaseAsset $release AMD64 22000 } 'digest'
-
-    function Invoke-RestMethod {
-        @(
-            @{tag_name = 'v0.38.0'}
-            @{tag_name = 'v0.37.6'; prerelease = $true}
-            @{tag_name = 'v0.37.3'}
-            @{tag_name = 'v0.37.8'}
-        )
+    function Get-ItemProperty { @{ PROCESSOR_ARCHITECTURE = 'AMD64'; CurrentBuildNumber = '22631' } }
+    Assert-WindowsRunnerPlatform
+    & {
+        function Get-ItemProperty { @{ PROCESSOR_ARCHITECTURE = $arch; CurrentBuildNumber = $buildNumber } }
+        $arch = 'ARM64'
+        $buildNumber = '22631'
+        Assert-WindowsRunnerPlatform
+        $buildNumber = '19045'
+        Assert-Rejected { Assert-WindowsRunnerPlatform } 'requires Windows x64'
+        $arch = 'x86'
+        Assert-Rejected { Assert-WindowsRunnerPlatform } 'requires Windows x64'
     }
-    Assert-True ((Get-RunnerRelease '0.37.6').tag_name -eq 'v0.37.3') 'Internal patch compatibility'
-    Assert-Rejected { Get-RunnerRelease '0.36.9' } 'No compatible'
     function Invoke-RestMethod { throw 'secret-from-response' }
     $origin = 'https://hub.example'
     try { Invoke-Hub '/api/auth' @{ accessToken = 'secret-from-request' }; throw 'Expected auth failure' }
     catch {
         Assert-True ($_.Exception.Message -match 'Hub request failed' -and $_.Exception.Message -notmatch 'secret') 'Redact authentication errors'
     }
+    & {
+        $Language = 'zh-CN'
+        $pairingCode = 'a' * 32
+        $calls = @{ count = 0 }
+        function Invoke-RestMethod {
+            $calls.count++
+            $cause = [Exception]::new("private-response-$pairingCode")
+            $cause | Add-Member -MemberType NoteProperty -Name Response -Value @{ StatusCode = [Net.HttpStatusCode]$httpCode }
+            throw $cause
+        }
+        $httpCode = 401
+        $EnrollmentExpiresAt = 1
+        Assert-Rejected { Get-InstallToken } '配对超时.*10 分钟.*复制安装命令'
+        Assert-True ($calls.count -eq 1) 'Must not automatically replay a one-time code'
+        $EnrollmentExpiresAt = [long]::MaxValue
+        Assert-Rejected { Get-InstallToken } '接入码无效.*401.*过期或用过'
+        $httpCode = 400
+        Assert-Rejected { Get-InstallToken } '接入码格式'
+        $httpCode = 503
+        Assert-Rejected { Get-InstallToken } '^中台配对请求失败（HTTP 503）。请检查中台服务，再从设备页复制新命令。$'
+        $httpCode = 504
+        Assert-Rejected { Get-InstallToken } '验证接入码.*超时.*10 秒'
+        function Invoke-RestMethod { throw [Net.WebException]::new('private-response', [Net.WebExceptionStatus]::Timeout) }
+        Assert-Rejected { Invoke-Hub '/health' } '检查中台连接.*超时'
+        Assert-Rejected { Get-InstallToken } '验证接入码.*超时'
+        function Invoke-RestMethod { throw 'private network details' }
+        Assert-Rejected { Get-InstallToken } '未收到中台响应'
+        function Invoke-RestMethod { @{ error = 'private response' } }
+        Assert-Rejected { Get-InstallToken } '未返回有效的配对凭据'
+        function Invoke-RestMethod { @{ accessToken = 'fixture' } }
+        Assert-True ((Get-InstallToken) -ceq 'fixture') 'Valid reply failed'
+        $pairingCode = 'short'
+        Assert-Rejected { Get-InstallToken } '接入码格式'
+    }
 
     $destination = Join-Path $root 'custom.zip'
     $manifest = @{ version = '0.37.4'; bytes = 3; sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
     function Invoke-RestMethod { $manifest }
-    function Invoke-WebRequest {
-        param($Uri, $Headers, $OutFile, $MaximumRedirection)
-        Assert-True ($Uri -eq "$origin/api/runner-builds/windows-x64/$($manifest.sha256)") 'Unexpected archive URL'
-        Assert-True ($Headers.Authorization -eq 'Bearer sample' -and $MaximumRedirection -eq 0) 'Invalid download headers'
-        [IO.File]::WriteAllText($OutFile, 'abc')
+    function Invoke-InstallerDownload($Request, $Label, $Total, $Curl) {
+        Assert-True ($Request.Uri -eq "$origin/api/runner-builds/windows-x64/$($manifest.sha256)") 'Unexpected archive URL'
+        Assert-True ($Request.Headers.Authorization -eq 'Bearer sample' -and $Request.MaximumRedirection -eq 0 -and !$Curl) 'Invalid download headers'
+        Assert-True ($Total -eq $manifest.bytes -and $Label -eq 'Runner') 'Missing progress information'
+        [IO.File]::WriteAllText($Request.OutFile, 'abc')
     }
     Get-CustomArchive '0.37.4' 'sample' $destination
     Assert-Rejected { Get-CustomArchive '0.37.3' 'sample' $destination } 'manifest'
@@ -73,8 +97,13 @@ try {
     $manifest.bytes = 3
     $manifest.sha256 = '0' * 64
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'SHA-256'
-    function Invoke-WebRequest { throw 'sample-secret' }
+    function Invoke-InstallerDownload { throw 'sample-secret' }
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'Windows Runner download failed'
+    & {
+        $Language = 'zh-CN'
+        function Invoke-InstallerDownload { throw [TimeoutException]::new('private network details') }
+        Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'Runner 下载超时.*Codex 可继续使用'
+    }
     $manifest.sha256 = '../untrusted'
     Assert-Rejected { Get-CustomArchive '0.37.4' 'sample' $destination } 'manifest'
 
@@ -87,18 +116,18 @@ try {
         $urlExpected = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
         $attempts = @{ web = 0; resume = 0; sleeps = 0 }
         function Start-Sleep { $attempts.sleeps++ }
-        function Invoke-WebRequest {
-            param($Uri, $OutFile, $MaximumRedirection)
+        function Invoke-InstallerDownload($Request, $Label, $Total, $Curl) {
+            Assert-True ($Request.Uri -ceq $urlExpected -and $Request.MaximumRedirection -eq 0 -and !$Request.Headers) 'Wrong Codex origin'
+            if ($Curl) {
+                $attempts.resume++
+                Assert-True ($Curl -eq $client -and $Request.TimeoutSec -gt 0) 'Unexpected resume request'
+                Assert-True ([IO.File]::ReadAllText($Request.OutFile) -eq 'partial') 'Lost partial download'
+                [IO.File]::AppendAllText($Request.OutFile, '-complete')
+                return
+            }
             $attempts.web++
-            Assert-True ($Uri -ceq $urlExpected -and $MaximumRedirection -eq 0) 'Wrong Codex origin'
-            [IO.File]::WriteAllText($OutFile, 'partial')
+            [IO.File]::WriteAllText($Request.OutFile, 'partial')
             throw [Net.WebException]::new('private network details')
-        }
-        function Resume-CodexArchive($Curl, $Url, $Archive, $Timeout) {
-            $attempts.resume++
-            Assert-True ($Curl -eq $client -and $Url -ceq $urlExpected -and $Timeout -gt 0) 'Unexpected resume request'
-            Assert-True ([IO.File]::ReadAllText($Archive) -eq 'partial') 'Lost partial download'
-            [IO.File]::AppendAllText($Archive, '-complete')
         }
         try {
             $env:SystemRoot = Join-Path $root 'mock system'
@@ -106,6 +135,10 @@ try {
             $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($client))
             Assert-Rejected { Install-PrivateCodex } '无法从 registry.npmjs.org 下载 Codex'
             Assert-True ($attempts.web -eq 3 -and $attempts.sleeps -eq 2) 'Expected bounded PowerShell retries'
+            & {
+                function Invoke-InstallerDownload { throw [TimeoutException]::new('private network details') }
+                Assert-Rejected { Install-PrivateCodex } 'Codex 下载超时.*registry.npmjs.org'
+            }
             Assert-True (@(Get-ChildItem -LiteralPath $root).Count -eq 1) 'Leaked staging files'
             [IO.File]::WriteAllText($client, '')
             Assert-Rejected { Get-PrivateCodexArchive $archive } 'SHA-256 校验失败'
@@ -209,7 +242,6 @@ try {
         $updateOwner = '101'
         $updateTarget = '0.37.4'
         $managementPath = Join-Path $root 'management.lock'
-        function Get-ItemProperty { @{ PROCESSOR_ARCHITECTURE = 'AMD64'; CurrentBuildNumber = '22631' } }
         function Get-RunnerState { @{ pid = 102 } }
         function Get-CustomArchive {
             $userLease = Open-Exclusive $managementPath
@@ -222,7 +254,7 @@ try {
         foreach ($manualStop in $true, $false) {
             $script:management = Open-Exclusive $managementPath
             try {
-                Assert-Rejected { Install-Binary '0.37.4' 'jwt' $true } 'changed during download'
+                Assert-Rejected { Install-Binary '0.37.4' 'jwt' } 'changed during download'
                 Assert-True ([IO.File]::Exists($stopFile) -eq $manualStop) 'Lost manual stop'
                 Assert-True ($null -ne $script:management) 'Missing management lock after download'
             } finally {
@@ -292,8 +324,8 @@ exit $testLoginExit
     function Invoke-Hub { @{ appVersion = '0.37.4'; capabilities = @{ customWindowsX64Runner = $true } } }
     function Get-InstallToken { 'example:team' }
     function Get-Login { 'jwt' }
-    function Install-Binary($version, $jwt, $custom) {
-        Assert-True ($version -eq [version]'0.37.4' -and $jwt -eq 'jwt' -and $custom) 'Missing authenticated Hub selection'
+    function Install-Binary($version, $jwt) {
+        Assert-True ($version -eq [version]'0.37.4' -and $jwt -eq 'jwt') 'Missing authenticated Hub selection'
         '0.37.3'
     }
     & {
@@ -301,6 +333,13 @@ exit $testLoginExit
         Assert-Rejected { Start-ManagedRunner @{} 'test' } 'Ask IT'
         Assert-True ([IO.File]::Exists($stopFile)) 'Policy rejection should stop the supervisor'
         [IO.File]::Delete($stopFile)
+    }
+    & {
+        $Language = 'zh-CN'
+        function Start-Process { @{ HasExited = $false } }
+        function Start-Sleep {}
+        function Test-ConnectionToRunner { $false }
+        Assert-Rejected { Start-ManagedRunner @{} 'test' } '等待设备上线超时.*已等待'
     }
     function Stop-ManagedRunner { [IO.File]::WriteAllText($stopFile, '') }
     function Start-ManagedRunner { [IO.File]::Delete($stopFile) }
@@ -314,6 +353,26 @@ exit $testLoginExit
         Assert-True (![IO.File]::Exists($configPath)) 'Credentials saved before consent'
     }
     function Read-Host { 'YES' }
+    & {
+        $events = [Collections.Generic.List[string]]::new()
+        $pairingCode = 'a' * 32
+        $Language = 'zh-CN'
+        function Confirm-Enrollment { $events.Add('confirm') }
+        function Get-InstallToken { $events.Add('redeem'); 'fixture:team' }
+        function Get-Login { $events.Add('auth'); 'jwt' }
+        function Test-Codex {
+            Assert-True (!$token -and !$oldToken) 'Plain credential retained during dependency setup'
+            $events.Add('codex')
+            throw 'Simulated interrupted download'
+        }
+        Assert-Rejected { Install-Runner $null } 'Simulated interrupted download'
+        Assert-True (($events -join ',') -eq 'confirm,redeem,auth,codex') 'Pair only after approval and before Codex setup'
+        Assert-True (![IO.File]::Exists($configPath) -and ![IO.File]::Exists($manager)) 'Saved a partial enrollment'
+        $events.Clear()
+        function Get-InstallToken { $events.Add('redeem'); Stop-Enrollment 401 }
+        Assert-Rejected { Install-Runner $null } 'HTTP 401'
+        Assert-True (($events -join ',') -eq 'confirm,redeem') 'A rejected code must stop before dependency setup'
+    }
     Install-Runner $null
     Assert-True ($shortcutEvents.Count -eq 0) 'Autostart must be opt-in'
     & {
@@ -399,7 +458,17 @@ exit $testLoginExit
     Assert-True ([IO.File]::Exists($stopFile)) 'Upgrade restarted a stopped Runner'
 
     function Invoke-Hub { @{ appVersion = '0.37.5' } }
-    Assert-Rejected { Install-Runner $saved } 'no longer offers'
+    Assert-Rejected { Install-Runner $saved } 'does not provide a custom Windows'
+    & {
+        $Action = 'Install'
+        $Language = 'zh-CN'
+        $manager = Join-Path $root 'fresh-install.ps1'
+        function Test-Codex { throw 'Unexpected dependency install' }
+        function Get-InstallToken { throw 'Unexpected code redemption' }
+        function Install-Binary { throw 'Unexpected binary download' }
+        Assert-Rejected { Install-Runner $null } '中台未提供 Windows x64 定制版'
+        Assert-True ($installer -notmatch 'github\.com/tiann/hapi|Get-ReleaseAsset|Get-RunnerRelease') 'Unexpected public Runner fallback'
+    }
 
     $ThreadId = 'not-a-uuid'
     Assert-Rejected { Resume-Codex $saved } 'UUID'

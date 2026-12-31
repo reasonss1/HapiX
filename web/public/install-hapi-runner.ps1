@@ -12,6 +12,7 @@ param(
     [string]$HubUrl,
     [string]$ThreadId,
     [switch]$ApproveCurrentFolder,
+    [long]$EnrollmentExpiresAt,
     [string]$Language = $PSUICulture
 )
 
@@ -24,6 +25,38 @@ function Get-HubOrigin([string]$Value) {
         throw 'Use an HTTPS Hub origin, or HTTP on loopback only.'
     }
     return ([uri]$Value).GetLeftPart([UriPartial]::Authority)
+}
+
+function Test-RequestTimeout($Exception) {
+    for ($cause = $Exception; $cause; $cause = $cause.InnerException) {
+        if ($cause -is [TimeoutException] -or $cause -is [OperationCanceledException] -or
+            $cause.Status -eq 'Timeout' -or [int]$cause.Response.StatusCode -in 408,504) { return $true }
+    }
+    return $false
+}
+
+function Stop-Enrollment([int]$Status) {
+    # The timestamp only explains a rejection. Only the Hub decides validity.
+    if ($Status -eq 401 -and $EnrollmentExpiresAt -gt 0 -and [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $EnrollmentExpiresAt) {
+        if ($Language -like 'zh*') { throw '配对超时（HTTP 401）。命令中的接入码已超过 10 分钟有效期。请在「设备 → Windows」重新点击「复制安装命令」，立即执行新命令。无需重装 Codex。' }
+        throw 'Pairing timed out (HTTP 401). The 10-minute code has expired. Copy a new Windows command from Devices and run it now. Keep any installed Codex CLI.'
+    }
+    if ($Language -like 'zh*') {
+        switch ($Status) {
+            400 { throw '接入码格式不正确。请在「设备 → Windows」重新复制完整的安装命令。' }
+            401 { throw '接入码无效（HTTP 401），可能已过期或用过。请在「设备 → Windows」重新点击「复制安装命令」，10 分钟内执行新命令。已安装的 Codex 可继续使用。' }
+            0 { throw '配对时未收到中台响应。请检查网络、代理和 HTTPS 证书，再从设备页复制新命令。' }
+            200 { throw '中台未返回有效的配对凭据。请检查中台地址和版本。' }
+            default { throw "中台配对请求失败（HTTP $Status）。请检查中台服务，再从设备页复制新命令。" }
+        }
+    }
+    switch ($Status) {
+        400 { throw 'Invalid pairing code format. Copy the entire Windows command from Devices again.' }
+        401 { throw 'The Hub rejected the pairing code (HTTP 401). It may have expired or been used. Copy a new Windows command from Devices and run it within 10 minutes. You can keep the installed Codex CLI.' }
+        0 { throw 'No Hub response during pairing. Check connectivity, proxy and TLS, then copy a new command from Devices.' }
+        200 { throw 'The Hub returned no valid pairing credentials. Check the Hub address and version.' }
+        default { throw "Hub pairing failed (HTTP $Status). Check the Hub service, then copy a new command from Devices." }
+    }
 }
 
 function Invoke-Hub([string]$Route, $Body, [string]$Jwt) {
@@ -41,6 +74,23 @@ function Invoke-Hub([string]$Route, $Body, [string]$Jwt) {
     catch {
         # Never surface a response body, request headers or the original exception.
         $status = $_.Exception.Response.StatusCode
+        if (Test-RequestTimeout $_.Exception) {
+            $step = switch ($Route) {
+                '/health' { '检查中台连接' }
+                '/api/runner-enrollment/redeem' { '验证接入码' }
+                '/api/auth' { '登录中台' }
+                '/api/runner-builds/windows-x64' { '获取 Runner 安装包信息' }
+                '/api/machines' { '确认设备上线' }
+                default { '访问中台' }
+            }
+            if ($Language -like 'zh*') { throw "$step 超时（请求限时 10 秒）。请检查中台连接和代理设置，安装时请重新复制命令。" }
+            throw "Hub request timed out ($Route, 10-second limit). Check connectivity and proxy settings. Copy a new command for setup."
+        }
+        if ($Route -eq '/api/runner-enrollment/redeem') { Stop-Enrollment ([int]$status) }
+        if ($Language -like 'zh*') {
+            if (!$status) { throw "无法连接中台（$Route）。请检查网络、代理和 HTTPS 证书。" }
+            throw "中台请求失败（$Route，HTTP $([int]$status)）。请检查中台服务与访问权限。"
+        }
         throw "Hub request failed ($Route $status). Check TLS, connectivity and credentials."
     }
 }
@@ -59,47 +109,64 @@ function Get-PlainToken([string]$Protected) {
 
 function Get-InstallToken {
     if ($pairingCode) {
-        if ($pairingCode -cnotmatch '^[A-Za-z0-9_-]{32}$') { throw 'Copy a fresh Windows enrollment command.' }
-        try { return (Invoke-Hub '/api/runner-enrollment/redeem' @{ code = $pairingCode }).accessToken }
-        catch { throw 'Pairing failed. Copy a fresh Windows command from Devices.' }
+        if ($pairingCode -cnotmatch '^[A-Za-z0-9_-]{32}$') { Stop-Enrollment 400 }
+        if ($Language -like 'zh*') { Write-Host '正在验证一次性接入码（请求限时 10 秒）…' }
+        else { Write-Host 'Verifying the pairing code (10-second timeout)...' }
+        $access = (Invoke-Hub '/api/runner-enrollment/redeem' @{ code = $pairingCode }).accessToken
+        if ($access -isnot [string] -or [string]::IsNullOrWhiteSpace($access)) { Stop-Enrollment 200 }
+        return $access
     }
     $secure = Read-Host 'Hub access token (hidden)' -AsSecureString
     return [pscredential]::new('runner', $secure).GetNetworkCredential().Password
 }
 
-function Get-ReleaseAsset($Release, [string]$Architecture, [int]$Build) {
-    $names = switch ($Architecture) {
-        'AMD64' { 'hapi-win32-x64.zip' }
-        'ARM64' {
-            'hapi-win32-arm64.zip'
-            if ($Build -ge 22000) { 'hapi-win32-x64.zip' }
+function Invoke-InstallerDownload([hashtable]$Request, [string]$Label, [long]$Total = 0, [string]$Curl) {
+    # Keep the transfer in this process. Don't pass headers on a command line or
+    # enable Windows PowerShell's expensive per-chunk progress rendering.
+    $worker = [powershell]::Create()
+    try {
+        $null = $worker.AddScript({
+            param($options, $client)
+            $ErrorActionPreference = 'Stop'
+            $ProgressPreference = 'SilentlyContinue'
+            if ($client) {
+                # Resume only public Codex downloads. Disable curl config and redirects.
+                $status = & $client -q --proto '=https' --silent --fail --connect-timeout 15 `
+                    --max-time $options.TimeoutSec --continue-at '-' --output $options.OutFile --write-out '%{http_code}' -- $options.Uri
+                if ($LASTEXITCODE -eq 28) { throw [TimeoutException]::new() }
+                if ($LASTEXITCODE -ne 0 -or $status -notin '200','206') {
+                    if ($LASTEXITCODE -eq 33 -or $status -eq '416') { [IO.File]::Delete($options.OutFile) }
+                    throw 'Codex transfer failed.'
+                }
+            } else {
+                Invoke-WebRequest @options
+            }
+        }).AddArgument($Request).AddArgument($Curl)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lastBytes = 0
+        $lastChange = 0
+        $nextReport = 5
+        $pending = $worker.BeginInvoke()
+        while (!$pending.AsyncWaitHandle.WaitOne(1000)) {
+            $elapsed = [int]$clock.Elapsed.TotalSeconds
+            $file = [IO.FileInfo]::new($Request.OutFile)
+            $bytes = if ($file.Exists) { $file.Length } else { 0 }
+            if ($bytes -ne $lastBytes) { $lastChange = $elapsed; $lastBytes = $bytes }
+            if ($elapsed -ge $Request.TimeoutSec -or ($elapsed - $lastChange) -ge 90) {
+                $worker.Stop()
+                throw [TimeoutException]::new()
+            }
+            if ($elapsed -ge $nextReport) {
+                $amount = '{0:N1} MiB' -f ($bytes / 1MB)
+                if ($Total -gt 0) { $amount += ' / {0:N1} MiB' -f ($Total / 1MB) }
+                if ($Language -like 'zh*') { Write-Host "$Label 已下载 $amount，已等待 $elapsed 秒。" }
+                else { Write-Host "$Label downloaded $amount in $elapsed seconds." }
+                $nextReport += 10
+            }
         }
-        default { throw "Unsupported Windows architecture: $Architecture." }
-    }
-    foreach ($name in $names) {
-        $asset = $Release.assets | Where-Object { $_.name -ceq $name } | Select-Object -First 1
-        if (!$asset) { continue }
-        if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing official SHA-256 digest.' }
-        if ($Architecture -eq 'ARM64' -and $name -like '*x64*') {
-            Write-Host 'No ARM64 asset in this release. Testing Windows 11 x64 emulation.'
-        }
-        return $asset
-    }
-    throw "No compatible official HAPI release for $Architecture on Windows build $Build."
-}
-
-function Get-RunnerRelease([version]$HubVersion) {
-    # Internal Hub patch releases can be ahead of the corresponding upstream tag.
-    $api = 'https://api.github.com/repos/tiann/hapi/releases'
-    $releases = Invoke-RestMethod -UseBasicParsing -Uri ($api + "?per_page=100") -TimeoutSec 30 -MaximumRedirection 0
-    $release = $releases | Where-Object {
-        !$_.prerelease -and !$_.draft -and $_.tag_name -cmatch '^v\d+\.\d+\.\d+$' -and
-        [version]$_.tag_name.Substring(1) -le $HubVersion -and
-        $_.tag_name.StartsWith("v$($HubVersion.Major).$($HubVersion.Minor).") -and
-        [version]$_.tag_name.Substring(1) -ge [version]'0.37.3'
-    } | Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
-    if (!$release) { throw "No compatible stable HAPI release for Hub $HubVersion." }
-    return $release
+        try { $null = $worker.EndInvoke($pending) }
+        catch { throw $_.Exception.GetBaseException() }
+    } finally { $worker.Dispose() }
 }
 
 function Get-CustomArchive([version]$HubVersion, [string]$Jwt, [string]$Destination) {
@@ -114,51 +181,53 @@ function Get-CustomArchive([version]$HubVersion, [string]$Jwt, [string]$Destinat
         OutFile = $Destination; UseBasicParsing = $true; MaximumRedirection = 0
         TimeoutSec = 1800; Verbose = $false; Debug = $false
     }
-    try { Invoke-WebRequest @request }
-    catch { throw 'Windows Runner download failed. Check Hub connectivity and credentials.' }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { Invoke-InstallerDownload $request 'Runner' $manifest.bytes }
+    catch {
+        if (Test-RequestTimeout $_.Exception) {
+            $elapsed = [int]$clock.Elapsed.TotalSeconds
+            if ($Language -like 'zh*') { throw "Runner 下载超时（已等待 $elapsed 秒）。请检查中台连接，已安装的 Codex 可继续使用。" }
+            throw "Runner download timed out after $elapsed seconds. Check the Hub connection. Keep the installed Codex CLI."
+        }
+        if ($Language -like 'zh*') { throw '无法从中台下载 Windows Runner。请检查中台连接与访问权限。' }
+        throw 'Windows Runner download failed. Check Hub connectivity and credentials.'
+    }
     if ((Get-Item -LiteralPath $Destination).Length -ne [long]$manifest.bytes -or
         (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $manifest.sha256) {
         throw 'Hub Runner archive failed size or SHA-256 verification.'
     }
 }
 
-function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
+function Assert-WindowsRunnerPlatform {
     $architecture = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
     $build = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+    if ($architecture -ne 'AMD64' -and !($architecture -eq 'ARM64' -and [int]$build -ge 22000)) {
+        if ($Language -like 'zh*') { throw '中台定制版需要 Windows x64 或支持 x64 模拟的 Windows 11 ARM64。' }
+        throw 'The custom HapiX Runner requires Windows x64 or Windows 11 on ARM64 with x64 emulation.'
+    }
+}
+
+function Install-Binary([version]$HubVersion, [string]$Jwt) {
     $stage = Join-Path $root ([guid]::NewGuid().ToString())
     $null = [IO.Directory]::CreateDirectory($stage)
     try {
         $zip = Join-Path $stage 'hapi.zip'
-        if ($Custom) {
-            if ($architecture -ne 'AMD64' -and !($architecture -eq 'ARM64' -and [int]$build -ge 22000)) {
-                throw "The Hub provides an x64 Runner. Unsupported Windows architecture: $architecture."
-            }
-            $tag = "v$HubVersion"
-            Write-Host "Downloading the Hub's Windows x64 Runner $tag..."
-            if ($updateTarget) {
-                # Let the user stop or uninstall the Runner during a slow download.
-                $snapshot = [IO.File]::ReadAllText($configPath)
-                $script:management.Dispose()
-                $script:management = $null
-            }
-            Get-CustomArchive $HubVersion $Jwt $zip
-            if ($updateTarget) {
-                $script:management = Open-Exclusive (Join-Path $root 'management.lock')
-                if (!$script:management -or [IO.File]::Exists($stopFile) -or
-                    [IO.File]::ReadAllText($configPath) -cne $snapshot -or
-                    [string](Get-RunnerState).pid -cne $updateOwner) {
-                    throw 'Runner changed during download.'
-                }
-            }
-        } else {
-            $release = Get-RunnerRelease $HubVersion
-            $asset = Get-ReleaseAsset $release $architecture $build
-            $tag = $release.tag_name
-            $url = "https://github.com/tiann/hapi/releases/download/$tag/$($asset.name)"
-            Write-Host "Downloading official HAPI $tag ($($asset.name))..."
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 1800
-            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
-                throw 'HAPI archive failed SHA-256 verification.'
+        $tag = "v$HubVersion"
+        if ($Language -like 'zh*') { Write-Host "正在从中台下载 Windows x64 Runner $tag，连续 90 秒无进度将停止…" }
+        else { Write-Host "Downloading the Hub's Windows x64 Runner $tag (90-second stall timeout)..." }
+        if ($updateTarget) {
+            # Let the user stop or uninstall the Runner during a slow download.
+            $snapshot = [IO.File]::ReadAllText($configPath)
+            $script:management.Dispose()
+            $script:management = $null
+        }
+        Get-CustomArchive $HubVersion $Jwt $zip
+        if ($updateTarget) {
+            $script:management = Open-Exclusive (Join-Path $root 'management.lock')
+            if (!$script:management -or [IO.File]::Exists($stopFile) -or
+                [IO.File]::ReadAllText($configPath) -cne $snapshot -or
+                [string](Get-RunnerState).pid -cne $updateOwner) {
+                throw 'Runner changed during download.'
             }
         }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -166,7 +235,7 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
         $candidate = Join-Path $stage 'hapi.exe'
         try {
             $entry = $archive.GetEntry('hapi.exe')
-            if (!$entry -or ($Custom -and ($archive.Entries.Count -ne 1 -or $entry.Length -gt 1GB))) {
+            if (!$entry -or $archive.Entries.Count -ne 1 -or $entry.Length -gt 1GB) {
                 throw 'Invalid Windows Runner archive.'
             }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $candidate)
@@ -188,37 +257,30 @@ function Install-Binary([version]$HubVersion, [string]$Jwt, [bool]$Custom) {
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 
-function Resume-CodexArchive([string]$Curl, [string]$Url, [string]$Archive, [int]$Timeout) {
-    # Ignore user curl config. No redirects, credentials or alternate registry.
-    $options = @('-q', '--proto', '=https', '--silent', '--fail', '--connect-timeout', '15',
-                 '--max-time', $Timeout, '--continue-at', '-', '--output', $Archive, '--write-out', '%{http_code}')
-    $status = & $Curl @options -- $Url
-    if ($LASTEXITCODE -ne 0 -or $status -notin '200','206') {
-        # A server or proxy that cannot resume needs a fresh file on the next attempt.
-        if ($LASTEXITCODE -eq 33 -or $status -eq '416') { [IO.File]::Delete($Archive) }
-        throw 'Codex transfer failed.'
-    }
-}
-
 function Get-PrivateCodexArchive([string]$Archive) {
     $url = 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz'
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    # Leave time to redeem the ten-minute enrollment code after the download.
+    # Bound the total retry time across both download methods.
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    $timedOut = $false
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $remaining = 480 - [int]$clock.Elapsed.TotalSeconds
         if ($remaining -le 0) { break }
         try {
-            if ($attempt -gt 1 -and [IO.File]::Exists($curl)) {
-                Resume-CodexArchive $curl $url $Archive $remaining
-            } else {
-                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Archive -TimeoutSec ([Math]::Min(300, $remaining)) -MaximumRedirection 0 -ErrorAction Stop
+            $resume = if ($attempt -gt 1 -and [IO.File]::Exists($curl)) { $curl } else { $null }
+            $request = @{
+                Uri = $url; OutFile = $Archive; MaximumRedirection = 0; UseBasicParsing = $true
+                TimeoutSec = [Math]::Min(300, $remaining)
             }
+            Invoke-InstallerDownload $request 'Codex' -Curl $resume
         } catch {
+            $timedOut = Test-RequestTimeout $_.Exception
             $status = [int]$_.Exception.Response.StatusCode
             if ($status -ge 400 -and $status -lt 500 -and $status -notin 408,429) { break }
             if ($attempt -eq 3 -or $clock.Elapsed.TotalSeconds -ge 480) { break }
-            if ($Language -like 'zh*') { Write-Host "Codex 下载中断，正在重试（$($attempt + 1)/3）…" }
+            if ($timedOut -and $Language -like 'zh*') { Write-Host "Codex 下载超时，正在重试（$($attempt + 1)/3）…" }
+            elseif ($timedOut) { Write-Host "Codex download timed out. Retrying ($($attempt + 1)/3)..." }
+            elseif ($Language -like 'zh*') { Write-Host "Codex 下载中断，正在重试（$($attempt + 1)/3）…" }
             else { Write-Host "Codex download interrupted. Retrying ($($attempt + 1)/3)..." }
             Start-Sleep -Seconds $attempt
             continue
@@ -228,6 +290,11 @@ function Get-PrivateCodexArchive([string]$Archive) {
             throw 'Codex package checksum mismatch.'
         }
         return
+    }
+    if ($timedOut -or $clock.Elapsed.TotalSeconds -ge 480) {
+        $elapsed = [int]$clock.Elapsed.TotalSeconds
+        if ($Language -like 'zh*') { throw "Codex 下载超时（已等待 $elapsed 秒）。请检查 registry.npmjs.org 的网络和代理设置，再从设备页复制新的安装命令。" }
+        throw "Codex download timed out after $elapsed seconds. Check access to registry.npmjs.org and copy a new command from Devices."
     }
     if ($Language -like 'zh*') { throw '已连接中台，但无法从 registry.npmjs.org 下载 Codex。请检查网络和代理设置，再从设备页复制新的安装命令。' }
     throw 'Codex download from registry.npmjs.org failed. Check your connection and proxy, then copy a fresh command from Devices.'
@@ -308,7 +375,8 @@ function Test-Codex([switch]$InstallIfNeeded) {
     $version = & $command.Source --version 2>$null
     if ($LASTEXITCODE -ne 0 -or "$version" -notmatch 'codex-cli (\d+\.\d+\.\d+)' -or
         [version]$Matches[1] -lt [version]'0.154.0') { throw 'Update Codex CLI to 0.154.0 or newer.' }
-    Write-Host "Codex $($Matches[1]) detected. Home: $env:CODEX_HOME"
+    if ($Language -like 'zh*') { Write-Host "已检测到 Codex $($Matches[1])，使用现有安装。" }
+    else { Write-Host "Codex $($Matches[1]) detected. Home: $env:CODEX_HOME" }
     # Local sign-in is independent of Hub pairing and managed model sources.
     # Suppress all CLI output, which may include part of an API key.
     $signedIn = $false
@@ -316,7 +384,9 @@ function Test-Codex([switch]$InstallIfNeeded) {
         & $command.Source login status *> $null
         $signedIn = $LASTEXITCODE -eq 0
     } catch { $signedIn = $false }
-    if ($signedIn) { Write-Host 'Codex CLI login confirmed.' }
+    if ($signedIn -and $Language -like 'zh*') { Write-Host '已确认 Codex CLI 登录状态。' }
+    elseif ($signedIn) { Write-Host 'Codex CLI login confirmed.' }
+    elseif ($Language -like 'zh*') { Write-Warning '未确认 Codex 本地登录，可继续安装。使用前请同步中台模型源或执行 codex login。' }
     else {
         Write-Warning 'Local Codex login unconfirmed. Runner enrollment does not require it. To use Codex, configure a provider, sync a Hub model source or run codex login.'
     }
@@ -426,14 +496,20 @@ function Assert-ProjectRoots([string[]]$Paths) {
 }
 
 function Confirm-Enrollment([string[]]$Paths) {
-    Write-Host "Hub: $origin"
-    Write-Host 'The Hub can browse these folders and start sessions under your Windows account:'
+    if ($Language -like 'zh*') { Write-Host "中台 $origin 可用当前 Windows 账户浏览以下文件夹并启动会话" }
+    else { Write-Host "Hub: $origin"; Write-Host 'The Hub can browse these folders and start sessions under your Windows account:' }
     foreach ($path in $Paths) { Write-Host "  $path" }
-    Write-Host 'Selected history is copied to the Hub. The Runner opens a visible window. Sign-in startup is off by default.'
-    Write-Host 'On a managed computer, proceed only with IT approval.'
+    if ($Language -like 'zh*') {
+        Write-Host '仅将选中的历史记录复制到中台。Runner 在可见窗口运行，默认不开机自启。单位设备请先取得 IT 授权。'
+    } else {
+        Write-Host 'Selected history is copied to the Hub. The Runner opens a visible window. Sign-in startup is off by default.'
+        Write-Host 'On a managed computer, proceed only with IT approval.'
+    }
     if ($ApproveCurrentFolder -and $pairingCode -cmatch '^[A-Za-z0-9_-]{32}$' -and
         $Paths.Count -eq 1 -and $Paths[0] -eq $PWD.ProviderPath) { return }
-    if ((Read-Host 'Type YES to approve these folders and pair this device') -ne 'YES') {
+    $prompt = if ($Language -like 'zh*') { '输入 YES 批准共享上述文件夹并配对此设备' } else { 'Type YES to approve these folders and pair this device' }
+    if ((Read-Host $prompt) -ne 'YES') {
+        if ($Language -like 'zh*') { throw '已取消配对，接入码尚未使用。' }
         throw 'Pairing cancelled. No code redeemed.'
     }
 }
@@ -501,10 +577,16 @@ function Start-ManagedRunner($Config, [string]$Jwt) {
         [IO.File]::WriteAllText($stopFile, '')
         throw 'Windows could not start the visible Runner supervisor. Ask IT to review the launch policy before retrying.'
     }
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 0; $attempt -lt 30 -and $clock.Elapsed.TotalSeconds -lt 30; $attempt++) {
+        if ($attempt % 5 -eq 0) {
+            if ($Language -like 'zh*') { Write-Host "正在等待 Runner 上线（已等待 $([int]$clock.Elapsed.TotalSeconds) 秒）…" }
+            else { Write-Host "Waiting for the Runner to come online ($([int]$clock.Elapsed.TotalSeconds)s)..." }
+        }
         Start-Sleep -Seconds 1
         if (Test-ConnectionToRunner $Jwt $Config) {
-            Write-Host "HapiX $($Config.version) online at $origin."
+            if ($Language -like 'zh*') { Write-Host "HapiX $($Config.version) 已上线。可在中台「设备」页查看，请保持 Runner 窗口开启。" }
+            else { Write-Host "HapiX $($Config.version) online at $origin." }
             if ($Config.custom) { Show-CodexSourceStatus $Jwt }
             return
         }
@@ -513,7 +595,8 @@ function Start-ManagedRunner($Config, [string]$Jwt) {
             throw 'The Runner supervisor exited before registration. Check the project folders and ask IT to review the launch policy.'
         }
     }
-    throw 'Runner registration was not confirmed. Run Diagnose to check the connection.'
+    if ($Language -like 'zh*') { throw "等待设备上线超时（已等待 $([int]$clock.Elapsed.TotalSeconds) 秒）。请检查中台连接和防火墙设置。已安装的 Codex 可继续使用。" }
+    throw "Runner registration timed out after $([int]$clock.Elapsed.TotalSeconds)s. Check the Hub connection and firewall."
 }
 
 function Set-LoginShortcut([bool]$Enabled) {
@@ -588,11 +671,17 @@ function Install-Runner($Previous) {
     if (!$Previous -and [IO.File]::Exists($manager)) {
         throw 'An existing runner.ps1 has no enrollment record. Check the installation directory before retrying.'
     }
+    if ($Language -like 'zh*') { Write-Host '正在检查中台连接（请求限时 10 秒）…' }
+    else { Write-Host 'Checking the Hub connection (10-second timeout)...' }
     $health = Invoke-Hub '/health'
     $version = Get-HubVersion $health
     $custom = $health.capabilities.customWindowsX64Runner -eq $true
     if ($updateTarget) { Assert-AutoUpgrade $Previous $version $custom }
-    if ($Previous.custom -and !$custom) { throw 'The Hub no longer offers a custom Windows build. Keeping the installed Runner.' }
+    if (!$custom) {
+        if ($Language -like 'zh*') { throw '中台未提供 Windows x64 定制版，已停止安装。请联系中台管理员。' }
+        throw 'This Hub does not provide a custom Windows x64 Runner. Contact the Hub administrator.'
+    }
+    Assert-WindowsRunnerPlatform
     if ($Previous) { $env:CODEX_HOME = $Previous.codexHome }
     elseif (!$env:CODEX_HOME) { $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex' }
     $env:CODEX_HOME = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME)
@@ -606,7 +695,7 @@ function Install-Runner($Previous) {
     }
     Assert-ProjectRoots $roots
     if ($Action -eq 'Install') { Confirm-Enrollment $roots }
-    $bin = if ($updateTarget) { $Previous.codexBin } else { Test-Codex -InstallIfNeeded }
+    # Redeem after consent, before a slow Codex download can outlast the code.
     if ($Action -eq 'Upgrade') { $token = Get-PlainToken $Previous.credential }
     else { $token = Get-InstallToken }
     $jwt = Get-Login $token
@@ -617,7 +706,13 @@ function Install-Runner($Previous) {
         }
     }
     $credential = ConvertFrom-SecureString (ConvertTo-SecureString $token -AsPlainText -Force)
-    $selected = Install-Binary $version $jwt $custom
+    $token = $oldToken = $null
+    if ($Action -eq 'Install' -and $pairingCode) {
+        if ($Language -like 'zh*') { Write-Host '接入码已验证，后续下载不受倒计时影响。正在检查 Codex…' }
+        else { Write-Host 'Pairing code accepted. Preparing Runner installation.' }
+    }
+    $bin = if ($updateTarget) { $Previous.codexBin } else { Test-Codex -InstallIfNeeded }
+    $selected = Install-Binary $version $jwt
     if ($Previous -and [version]$selected -lt [version]$Previous.version) {
         throw 'Refusing to downgrade the installed Runner.'
     }

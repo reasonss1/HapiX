@@ -1429,6 +1429,7 @@ export class ApiClient {
     async createRunnerEnrollment(accessToken: string): Promise<RunnerEnrollment> {
         return await this.request<RunnerEnrollment>('/api/runner-enrollment', {
             method: 'POST',
+            signal: AbortSignal.timeout(15_000),
             body: JSON.stringify({ accessToken })
         })
     }
